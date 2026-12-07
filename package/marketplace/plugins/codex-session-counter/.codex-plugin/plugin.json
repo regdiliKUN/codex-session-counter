@@ -1,0 +1,8 @@
+{
+  "name": "codex-session-counter",
+  "version": "0.1.0",
+  "description": "本地统计每个 Codex 聊天的模型请求与用户回合，在接近限制前提醒并保存交接。",
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.json",
+  "mcpServers": "./.mcp.json"
+}

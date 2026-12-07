@@ -1,0 +1,35 @@
+name: Verify source and Windows package
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+      - run: npm test
+  windows-package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+      - name: Test plugin
+        run: npm test
+      - name: Build release ZIP
+        shell: powershell
+        run: ./scripts/build-release.ps1
+      - name: Run watcher regression without starting GUI
+        shell: powershell
+        run: ./tests/watcher.test.ps1
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: codex-session-counter-windows-preview
+          path: dist/*

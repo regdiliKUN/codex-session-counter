@@ -1,0 +1,14 @@
+{
+  "name": "codex-session-counter",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Local Codex hook counters and a Windows desktop overlay (preview)",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test package/marketplace/plugins/codex-session-counter/tests/counter.test.mjs package/marketplace/plugins/codex-session-counter/tests/server.test.mjs",
+    "test:installer": "node tests/installer-isolated.test.mjs"
+  }
+}

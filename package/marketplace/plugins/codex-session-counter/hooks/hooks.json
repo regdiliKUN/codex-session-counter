@@ -1,0 +1,86 @@
+{
+  "description": "仅本地计数与交接模板；不联网、不读取密钥，不修改供应商限制。",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "commandWindows": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "timeout": 8,
+            "statusMessage": "更新本地会话计数",
+            "additionalContextLimit": 900
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "commandWindows": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "timeout": 8,
+            "statusMessage": "更新本地会话计数",
+            "additionalContextLimit": 900
+          }
+        ]
+      }
+    ],
+    "PreModelRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "commandWindows": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "timeout": 8,
+            "statusMessage": "更新本地会话计数"
+          }
+        ]
+      }
+    ],
+    "PostModelRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "commandWindows": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "timeout": 8,
+            "statusMessage": "更新本地会话计数"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "commandWindows": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "timeout": 8,
+            "statusMessage": "更新本地会话计数",
+            "additionalContextLimit": 900
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "commandWindows": "node -e \"const p=require('node:path'); const r=require('node:child_process').spawnSync(process.execPath,[p.join(process.env.PLUGIN_ROOT,'scripts','counter.mjs'),'hook','--data-dir',p.join(require('node:os').homedir(),'.codex','session-counter-data')],{stdio:'inherit'}); process.exit(r.status??1)\"",
+            "timeout": 8,
+            "statusMessage": "更新本地会话计数"
+          }
+        ]
+      }
+    ]
+  }
+}

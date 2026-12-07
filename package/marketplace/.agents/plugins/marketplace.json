@@ -1,0 +1,12 @@
+{
+  "name": "codex-session-counter-local",
+  "interface": { "displayName": "Codex 本机会话计数" },
+  "plugins": [
+    {
+      "name": "codex-session-counter",
+      "source": { "source": "local", "path": "./plugins/codex-session-counter" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}

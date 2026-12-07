@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>会话计数</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#e9eef5;font-synthesis:none}
+    *{box-sizing:border-box}body{margin:0}main{margin:auto}button,select{background:#1c232e;color:#e9eef5;border:1px solid #354052;border-radius:9px;font:inherit}
+    button{cursor:pointer}button:hover{border-color:#7b9cff}button:focus-visible,select:focus-visible{outline:2px solid #7b9cff;outline-offset:2px}
+    select{width:100%;min-width:0}.muted{color:#9caabc;line-height:1.65}.field-label{display:block;font-size:12px;font-weight:600;margin:0 0 7px}.controls{display:flex;align-items:center;gap:10px}
+    .selection{font-family:Consolas,monospace;font-size:10px;overflow-wrap:anywhere;color:#8b9bb0}.status.error{color:#ffb4b4}.empty{background:#1a2029;border:1px solid #2c3747;border-radius:8px;line-height:1.7}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.metric{border:1px solid #2a3545;background:#171d26;border-radius:8px}.metric span{display:block;font-size:11px;color:#9caabc;margin-bottom:5px}.metric strong{font-weight:600;font-variant-numeric:tabular-nums}
+    .section-title{font-size:13px;font-weight:600;margin-bottom:10px}.progress{height:6px;border-radius:20px;background:#2a3442;overflow:hidden}.fill{height:100%;width:0;background:#85a6ff;border-radius:20px}
+    .thresholds{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:#9caabc;margin:8px 0}.progress-text{font-size:11px;color:#aab8ca;line-height:1.6}
+    table{width:100%;border-collapse:collapse;font-size:11px}th,td{text-align:left;padding:8px 3px;border-bottom:1px solid #2a3545}th{color:#9caabc;font-weight:500}th:last-child,td:last-child{text-align:right}td:first-child{max-width:180px;overflow-wrap:anywhere}
+    footer{font-size:10px;line-height:1.7;color:#8291a5}[hidden]{display:none!important}
+  </style>
+  <style>
+    :root{background:transparent}body{min-height:0}main{max-width:640px;margin:0;padding:10px 12px}
+    .compact-bar{display:flex;align-items:center;gap:10px;min-height:38px}.compact-title{font-size:12px;color:#b5c3d5;white-space:nowrap}
+    .compact-value{font-size:25px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}.compact-value small{font-size:12px;font-weight:400;color:#a3b5d0;margin-left:4px}
+    .compact-meta{font-size:11px;color:#9caabc;flex:1;min-width:0}.compact-bar button{font-size:11px;padding:5px 8px;border-radius:7px;white-space:nowrap}
+    .status{font-size:10px;min-height:13px;margin:3px 0 0;color:#8291a5}.expanded{border-top:1px solid #2a3545;margin-top:12px;padding-top:14px}
+    .notice{font-size:11px;margin:0 0 14px}.selection{margin:8px 0 12px}.metrics{margin:14px 0}.metric{padding:10px}.metric strong{font-size:20px}.section-title{margin-top:18px}
+    footer{margin-top:14px}.controls select{font-size:11px;padding:7px}.controls button{padding:7px 9px}.empty{margin:12px 0;padding:12px;font-size:12px}
+    @media(max-width:420px){main{padding:8px 10px}.compact-bar{gap:7px}.compact-meta{font-size:10px}.compact-value{font-size:22px}}
+  </style>
+</head>
+<body>
+  <main id="counter-root">
+    <header class="compact-bar" aria-label="会话计数">
+      <span class="compact-title">会话计数</span>
+      <span class="compact-value"><span id="live-count">—</span><small id="live-limit">/ 100</small></span>
+      <span id="compact-meta" class="compact-meta">正在读取</span>
+      <button id="refresh" type="button" aria-label="刷新计数">刷新</button>
+      <button id="toggle-details" type="button" aria-expanded="false" aria-controls="expanded">详情</button>
+    </header>
+    <p id="status" class="status" role="status" aria-live="polite">正在连接本地计数服务…</p>
+    <div id="expanded" class="expanded" hidden>
+    <p class="muted notice">含重试和子智能体的本地请求计数，不是供应商余额。</p>
+    <label class="field-label" for="session">查看哪个聊天</label>
+    <div class="controls"><select id="session" aria-describedby="selection"><option value="">正在读取聊天列表…</option></select></div>
+    <p class="selection" id="selection">入口不会自动取得当前聊天 ID，也不会跟随最新后台任务。</p>
+    <section id="empty" class="empty" hidden></section>
+    <section id="details" hidden>
+      <div class="metrics">
+        <div class="metric"><span>用户提交</span><strong id="prompts">0</strong></div>
+        <div class="metric"><span>模型请求成功</span><strong id="completed">0</strong></div>
+        <div class="metric"><span>失败 / 已取消</span><strong id="failed">0 / 0</strong></div>
+        <div class="metric"><span>子智能体请求尝试</span><strong id="subagents">0</strong></div>
+      </div>
+      <h2 class="section-title">提前交接参考</h2>
+      <div class="progress" role="progressbar" aria-label="相对参考上限的请求尝试数" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress"><div class="fill" id="fill"></div></div>
+      <div class="thresholds"><span id="warn-label">70 提醒</span><span id="handoff-label">80 准备交接</span><span id="limit-label">100 参考上限</span></div>
+      <p id="progress-text" class="progress-text"></p>
+      <h2 class="section-title">主代理与子智能体</h2>
+      <table><thead><tr><th scope="col">代理</th><th scope="col">请求尝试</th></tr></thead><tbody id="agents"></tbody></table>
+    </section>
+    <footer>每 3 秒从本地读取，刷新不调用模型；仅统计 hooks 生效后的请求。</footer>
+    </div>
+  </main>
+  <script>
+    (() => {
+      'use strict';
+      const $ = id => document.getElementById(id);
+      const pending = new Map();
+      let serial = 0, ready = false, selectedId = null, busy = false, hostOrigin = '*', selectionTouched = false, selectionRevision = 0;
+      function status(text, failed = false) { $('status').textContent = text; $('status').classList.toggle('error', failed); }
+      function send(value) { window.parent.postMessage(value, hostOrigin); }
+      function resize() {
+        const height = Math.ceil($('counter-root')?.getBoundingClientRect?.().height);
+        if (ready && Number.isFinite(height) && height > 0) send({ jsonrpc: '2.0', method: 'ui/notifications/size-changed', params: { height } });
+      }
+      function rpc(method, params, timeout = 12000) {
+        return new Promise((resolve, reject) => {
+          const id = `session-counter-${++serial}`;
+          const timer = setTimeout(() => { pending.delete(id); reject(new Error('连接超时')); }, timeout);
+          pending.set(id, { resolve, reject, timer });
+          send({ jsonrpc: '2.0', id, method, params });
+        });
+      }
+      function parseResult(value) {
+        if (value?.isError) throw new Error(value.content?.find(item => item.type === 'text')?.text || '本地读取失败');
+        if (value?.structuredContent?.schemaVersion === 1) return value.structuredContent;
+        if (value?.schemaVersion === 1) return value;
+        return null;
+      }
+      function render(data) {
+        if (!data || data.schemaVersion !== 1 || !Array.isArray(data.sessions)) return;
+        const chosen = data.selection?.sessionId || null;
+        if (selectionTouched && chosen !== selectedId) return;
+        // Auto-selection is only allowed when the service observes exactly one
+        // session. Once the user chooses, preserve that explicit session ID.
+        if (!selectionTouched && data.selection?.source === 'single' && chosen) selectedId = chosen;
+        if (data.selection?.source === 'explicit' && chosen) selectedId = chosen;
+        const selector = $('session');
+        selector.replaceChildren();
+        const placeholder = document.createElement('option');
+        placeholder.value = ''; placeholder.textContent = data.sessions.length ? '请选择聊天（不会自动跟随后台任务）' : '尚无本地计数记录'; selector.append(placeholder);
+        for (const session of data.sessions) {
+          const option = document.createElement('option'); option.value = session.sessionId;
+          option.textContent = `${session.sessionId} · ${session.modelAttempts} 次`; selector.append(option);
+        }
+        if (selectedId && !data.sessions.some(item => item.sessionId === selectedId)) {
+          const missing = document.createElement('option'); missing.value = selectedId; missing.textContent = `${selectedId} · 尚无记录`; selector.append(missing);
+        }
+        selector.value = selectedId || '';
+        const state = data.state && data.state.sessionId === selectedId ? data.state : null;
+        const settings = data.settings || { limit: 100, warn: 70, handoff: 80 };
+        $('selection').textContent = selectedId ? `已固定查看：${selectedId}。切换请手动选择。` : '入口不会自动取得当前聊天 ID，也不会跟随最新后台任务。';
+        $('details').hidden = !state; $('empty').hidden = !!state;
+        $('live-count').textContent = state ? String(state.modelAttempts) : '—';
+        $('live-limit').textContent = `/ ${settings.limit}`;
+        $('compact-meta').textContent = state ? `用户 ${state.userPrompts} · ${settings.handoff} 交接` : selectedId ? '尚无记录 · 展开详情' : '请选择聊天';
+        if (!state) {
+          $('empty').textContent = !data.sessions.length ? '尚无计数记录。请确认插件已启用，并已审阅、信任计数 hooks；生效前的请求不会补记。' : selectedId ? '此聊天尚无本地记录。请确认计数 hooks 已启用并完成信任，或选择一个已有记录的聊天。' : '找到多个聊天，请手动选择要查看的聊天。面板不会把最新后台任务误认为当前聊天。';
+        } else {
+          $('prompts').textContent = state.userPrompts;
+          $('completed').textContent = state.outcomes.completed;
+          $('failed').textContent = `${state.outcomes.failed} / ${state.outcomes.cancelled}`;
+          const agents = Array.isArray(state.agents) ? state.agents : [];
+          $('subagents').textContent = agents.filter(agent => agent.agentId).reduce((sum, agent) => sum + agent.modelAttempts, 0);
+          const percent = Math.min(100, state.modelAttempts / settings.limit * 100);
+          $('fill').style.width = `${percent}%`;
+          $('fill').style.background = state.modelAttempts >= settings.handoff ? '#ffc579' : state.modelAttempts >= settings.warn ? '#e6d982' : '#85a6ff';
+          $('progress').setAttribute('aria-valuemax', settings.limit);
+          $('progress').setAttribute('aria-valuenow', Math.min(state.modelAttempts, settings.limit));
+          $('warn-label').textContent = `${settings.warn} 提醒`; $('handoff-label').textContent = `${settings.handoff} 准备交接`; $('limit-label').textContent = `${settings.limit} 参考上限`;
+          const phase = state.modelAttempts >= settings.handoff ? '已达到提前交接参考值，请优先保存进度并准备接续。' : state.modelAttempts >= settings.warn ? '已进入提醒区间，请整理阶段成果并预留交接余量。' : '计数正在记录，尚未达到提醒参考值。';
+          $('progress-text').textContent = phase;
+          if (state.modelAttempts >= settings.handoff) $('compact-meta').textContent = '已到提前交接参考值';
+          $('agents').replaceChildren();
+          for (const agent of agents) { const row = document.createElement('tr'); const label = document.createElement('td'); label.textContent = agent.agentId || '主代理'; const value = document.createElement('td'); value.textContent = agent.modelAttempts; row.append(label, value); $('agents').append(row); }
+          if (!agents.length) { const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 2; cell.textContent = '暂无代理分项记录'; row.append(cell); $('agents').append(row); }
+        }
+        const last = data.lastReadAt ? new Date(data.lastReadAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+        status(`本地读取正常${last ? ` · ${last}` : ''} · 每 3 秒刷新`);
+        resize();
+      }
+      async function refresh() {
+        if (!ready || busy) return;
+        busy = true;
+        const revision = selectionRevision;
+        const args = selectedId ? { session_id: selectedId } : {};
+        try {
+          const result = window.openai?.callTool ? await window.openai.callTool('counter.status', args) : await rpc('tools/call', { name: 'counter.status', arguments: args });
+          const data = parseResult(result); if (!data) throw new Error('本地服务返回了无法识别的计数'); if (revision === selectionRevision) render(data);
+        } catch (error) { status(`暂时无法更新：${error.message}。保留上次读数。`, true); }
+        finally { busy = false; if (revision !== selectionRevision) refresh(); }
+      }
+      window.addEventListener('message', event => {
+        if (event.source !== window.parent || !event.data || event.data.jsonrpc !== '2.0') return;
+        if (hostOrigin !== '*' && event.origin !== hostOrigin) return;
+        if (hostOrigin === '*' && event.origin && event.origin !== 'null') hostOrigin = event.origin;
+        const message = event.data;
+        if (Object.prototype.hasOwnProperty.call(message, 'id') && pending.has(message.id)) {
+          const item = pending.get(message.id); pending.delete(message.id); clearTimeout(item.timer);
+          if (message.error) item.reject(new Error(message.error.message || '宿主调用失败')); else item.resolve(message.result);
+        }
+        if (message.method === 'ui/notifications/tool-result') {
+          try { const data = parseResult(message.params); if (data) render(data); } catch (error) { status(error.message, true); }
+        }
+        if (message.method === 'ui/resource-teardown' && Object.prototype.hasOwnProperty.call(message, 'id')) send({ jsonrpc: '2.0', id: message.id, result: {} });
+      });
+      $('session').addEventListener('change', () => { selectionTouched = true; selectionRevision += 1; selectedId = $('session').value || null; refresh(); });
+      $('refresh').addEventListener('click', refresh);
+      $('toggle-details').addEventListener('click', () => {
+        $('expanded').hidden = !$('expanded').hidden;
+        $('toggle-details').setAttribute('aria-expanded', String(!$('expanded').hidden));
+        $('toggle-details').textContent = $('expanded').hidden ? '详情' : '收起';
+        resize();
+      });
+      async function initialize() {
+        if (window.parent === window) { status('请从 Codex 插件的会话侧栏入口打开此面板。', true); return; }
+        try {
+          await rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'codex-session-counter', version: '1.0.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] } });
+          send({ jsonrpc: '2.0', method: 'ui/notifications/initialized' });
+          ready = true; await refresh();
+        } catch (error) { status(`面板连接失败：${error.message}。请重新打开会话计数面板。`, true); }
+      }
+      initialize();
+      setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+    })();
+  </script>
+</body>
+</html>

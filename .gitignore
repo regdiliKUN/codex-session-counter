@@ -1,0 +1,14 @@
+node_modules/
+.build/
+dist/
+*.exe
+*.pdb
+*.log
+.env
+.env.*
+!.env.example
+runtime/
+test-install/
+install-receipt.json
+session-counter-data/
+.codex/
