@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
-param([string]$InstallRoot = $PSScriptRoot)
+param([string]$InstallRoot)
 $ErrorActionPreference = 'Stop'
+if (-not $InstallRoot) { $InstallRoot = $PSScriptRoot }
 $taskRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
 $taskReceiptPath = Join-Path $taskRoot 'install-receipt.json'
 if (-not (Test-Path -LiteralPath $taskReceiptPath)) {

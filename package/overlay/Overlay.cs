@@ -67,6 +67,7 @@ internal sealed class CounterOverlay : Form
     private readonly System.Windows.Forms.Timer refreshTimer;
     private readonly ToolStripMenuItem pauseItem;
     private readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
+    private readonly Dictionary<int, Font[]> dpiFonts = new Dictionary<int, Font[]>();
     private bool paused;
     private bool snapshotVisible;
     private int currentDpi;
@@ -132,6 +133,17 @@ internal sealed class CounterOverlay : Form
 
     protected override bool ShowWithoutActivation { get { return true; } }
 
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        // .NET applies initial monitor scaling while creating the HWND, even
+        // with AutoScaleMode.None. Our snapshot layout was set before Show,
+        // so reapply it after that automatic startup pass has completed.
+        int dpi = currentDpi;
+        currentDpi = 0;
+        SetDpi(dpi);
+    }
+
     protected override CreateParams CreateParams
     {
         get
@@ -158,7 +170,13 @@ internal sealed class CounterOverlay : Form
             return;
         }
         base.WndProc(ref message);
-        if (message.Msg == DpiChanged) SetDpi((int)(message.WParam.ToInt64() & 0xffff));
+        if (message.Msg == DpiChanged)
+        {
+            // WinForms may have adjusted fonts while processing the message.
+            // Reapply the same explicit pixel layout even if our DPI is unchanged.
+            currentDpi = 0;
+            SetDpi((int)(message.WParam.ToInt64() & 0xffff));
+        }
     }
 
     private void SetDpi(int dpi)
@@ -169,12 +187,23 @@ internal sealed class CounterOverlay : Form
         Size = new Size((int)Math.Round(BaseWidth * scale), (int)Math.Round(BaseHeight * scale));
         heading.Bounds = new Rectangle(10 * dpi / 96, 5 * dpi / 96, 190 * dpi / 96, 22 * dpi / 96);
         detail.Bounds = new Rectangle(10 * dpi / 96, 27 * dpi / 96, 190 * dpi / 96, 18 * dpi / 96);
-        Font oldHeadingFont = heading.Font;
-        Font oldDetailFont = detail.Font;
-        heading.Font = new Font("Microsoft YaHei UI", 10f, FontStyle.Regular, GraphicsUnit.Point);
-        detail.Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Regular, GraphicsUnit.Point);
-        if (oldHeadingFont != null && oldHeadingFont != DefaultFont) oldHeadingFont.Dispose();
-        if (oldDetailFont != null && oldDetailFont != DefaultFont && oldDetailFont != oldHeadingFont) oldDetailFont.Dispose();
+        // Point fonts can be converted with the primary display's DPI while
+        // this window is on a different monitor. Keep text and bounds in the
+        // same target-monitor pixels, with exactly one DPI conversion.
+        Font[] fonts;
+        if (!dpiFonts.TryGetValue(dpi, out fonts))
+        {
+            fonts = new Font[] {
+                new Font("Microsoft YaHei UI", 10f * 96f / 72f * scale, FontStyle.Regular, GraphicsUnit.Pixel),
+                new Font("Microsoft YaHei UI", 8.5f * 96f / 72f * scale, FontStyle.Regular, GraphicsUnit.Pixel)
+            };
+            dpiFonts.Add(dpi, fonts);
+        }
+        // WinForms can retain font references in its preferred-size and DPI
+        // caches. Keep our fonts alive until all child controls are disposed.
+        // Never dispose a control.Font: it may belong to WinForms itself.
+        heading.Font = fonts[0];
+        detail.Font = fonts[1];
     }
 
     private static string TextValue(IDictionary<string, object> snapshot, string key, string fallback)
@@ -215,7 +244,9 @@ internal sealed class CounterOverlay : Form
             snapshotVisible = BooleanValue(snapshot, "visible");
             if (!snapshotVisible) { Hide(); return; }
 
-            if (IsHandleCreated)
+            int targetDpi = CoordinateValue(snapshot, "dpi");
+            if (targetDpi >= 72 && targetDpi <= 768) SetDpi(targetDpi);
+            else if (IsHandleCreated)
             {
                 try { SetDpi((int)GetDpiForWindow(Handle)); }
                 catch (EntryPointNotFoundException) { }
@@ -263,10 +294,14 @@ internal sealed class CounterOverlay : Form
         {
             refreshTimer.Dispose();
             identityTip.Dispose();
-            if (heading.Font != null && heading.Font != DefaultFont) heading.Font.Dispose();
-            if (detail.Font != null && detail.Font != DefaultFont) detail.Font.Dispose();
             if (ContextMenuStrip != null) ContextMenuStrip.Dispose();
         }
         base.Dispose(disposing);
+        if (disposing)
+        {
+            foreach (Font[] fonts in dpiFonts.Values)
+                foreach (Font font in fonts) font.Dispose();
+            dpiFonts.Clear();
+        }
     }
 }

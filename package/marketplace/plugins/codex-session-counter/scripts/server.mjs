@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import readline from 'node:readline';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -51,7 +51,7 @@ function validateArguments(args) {
 export function tools() {
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   return [
-    { name: 'counter.open', title: '会话计数', description: '每个新聊天首次处理用户消息时调用一次，默认显示紧凑计数条；详情按需展开。必须显式传入当前聊天真实 session_id；不要另开侧栏或重复打开。多个聊天时不能猜测当前聊天 ID。', inputSchema, annotations, _meta: { ui: { resourceUri: RESOURCE_URI }, 'openai/ui': { entrypoints: [{ type: 'thread' }] } } },
+    { name: 'counter.open', title: '会话计数', description: '星池新聊天按 hook 提示调用一次，或由用户主动要求查看时调用；官方模式不自动打开。默认显示紧凑计数条，详情按需展开。显式传入当前聊天真实 session_id，不另开侧栏或重复打开，不猜测聊天 ID。', inputSchema, annotations, _meta: { ui: { resourceUri: RESOURCE_URI }, 'openai/ui': { entrypoints: [{ type: 'thread' }] } } },
     { name: 'counter.status', title: '读取会话计数', description: '读取本机计数与聊天选择列表；仅供插件界面调用，不访问网络或请求模型。', inputSchema, annotations, _meta: { ui: { visibility: ['app'] } } },
   ];
 }
@@ -71,7 +71,7 @@ export function createHandler(options = {}) {
     const selectedId = sessionId || (sessions.length === 1 ? sessions[0].sessionId : null);
     const chosen = selectedId ? rawSessions.find(item => item.sessionId === selectedId) : null;
     return {
-      schemaVersion: 1, notice: NOTICE, settings: cleanSettings(raw.settings),
+      schemaVersion: 1, notice: NOTICE, settings: cleanSettings(raw.settings), unreadableSessionFiles: count(raw.unreadableSessionFiles),
       selection: { sessionId: selectedId, source: sessionId ? 'explicit' : selectedId ? 'single' : 'none' },
       sessions, state: cleanSession(chosen, true),
       emptyReason: !sessions.length ? 'no_sessions' : !selectedId ? 'choose_session' : !chosen ? 'session_not_found' : null,
@@ -90,7 +90,7 @@ export function createHandler(options = {}) {
         const sessionId = validateArguments(params.arguments || {});
         try {
           const data = await status(sessionId);
-          const text = data.state ? `聊天 ${data.state.sessionId}：本地模型请求 ${data.state.modelAttempts}，用户提交 ${data.state.userPrompts}。不是供应商余额。` : data.emptyReason === 'choose_session' ? '请选择要查看的聊天；面板不会自动跟随最新后台任务。' : '尚无所选聊天的本地记录，请确认插件 hooks 已启用并完成信任。';
+          const text = (data.state ? `聊天 ${data.state.sessionId}：本地模型请求 ${data.state.modelAttempts}，用户提交 ${data.state.userPrompts}。不是供应商余额。` : data.emptyReason === 'choose_session' ? '请选择要查看的聊天；面板不会自动跟随最新后台任务。' : '尚无所选聊天的本地记录，请确认插件 hooks 已启用并完成信任。') + (data.unreadableSessionFiles ? `另有 ${data.unreadableSessionFiles} 条本地记录无法读取，原文件已保留。` : '');
           return { content: [{ type: 'text', text }], structuredContent: data, ...(params.name === 'counter.open' ? { _meta: { ui: { resourceUri: RESOURCE_URI } } } : {}) };
         } catch {
           return { isError: true, content: [{ type: 'text', text: '无法读取本地计数，请检查计数脚本和数据目录的读取权限。' }] };
@@ -132,4 +132,6 @@ export function runStdio(options = {}) {
   });
   return lines;
 }
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) runStdio();
+const entry = process.argv[1] ? await fs.realpath(process.argv[1]).catch(() => null) : null;
+const modulePath = await fs.realpath(fileURLToPath(import.meta.url));
+if (entry && entry === modulePath) runStdio();

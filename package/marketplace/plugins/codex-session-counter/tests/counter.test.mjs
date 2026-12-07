@@ -9,11 +9,13 @@ import { spawn, spawnSync } from 'node:child_process';
 const script = fileURLToPath(new URL('../scripts/counter.mjs', import.meta.url));
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-session-counter-'));
+  fs.mkdirSync(path.join(dir, 'codex-home'));
+  fs.writeFileSync(path.join(dir, 'codex-home', 'config.toml'), 'model_provider="custom"\n[model_providers.custom]\nbase_url="https://api.xingchiapi.com"\n');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 function run(dir, command, input, options = []) {
-  const result = spawnSync(process.execPath, [script, command, '--data-dir', dir, ...options], { input: input ? JSON.stringify(input) : undefined, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '' } });
+  const result = spawnSync(process.execPath, [script, command, '--data-dir', dir, ...options], { input: input ? JSON.stringify(input) : undefined, encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '', CODEX_HOME: path.join(dir, 'codex-home') } });
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   return result.stdout.trim() ? JSON.parse(result.stdout) : null;
 }
@@ -22,7 +24,7 @@ function state(dir, session) { return run(dir, 'status', null, ['--session', ses
 function attempt(dir, session, count, extra = {}) { for (let i = 0; i < count; i += 1) hook(dir, session, 'PreModelRequest', extra); }
 function concurrentHook(dir, input) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [script, 'hook', '--data-dir', dir], { env: { ...process.env, CODEX_THREAD_ID: '' } });
+    const child = spawn(process.execPath, [script, 'hook', '--data-dir', dir], { env: { ...process.env, CODEX_THREAD_ID: '', CODEX_HOME: path.join(dir, 'codex-home') } });
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data; });
     child.stderr.on('data', data => { stderr += data; });
@@ -251,7 +253,7 @@ test('sensitive input is not persisted and malformed session input fails open', 
   run(dir, 'prepare-handoff', null, ['--session', 'privacy', '--json']);
   assert.ok(!allText(dir).includes(secret));
   assert.ok(!allText(dir).includes('turn-private'));
-  const malformed = spawnSync(process.execPath, [script, 'hook', '--data-dir', dir], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8' });
+  const malformed = spawnSync(process.execPath, [script, 'hook', '--data-dir', dir], { input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8', env: { ...process.env, CODEX_THREAD_ID: '', CODEX_HOME: path.join(dir, 'codex-home') } });
   assert.equal(malformed.status, 0);
   assert.deepEqual(JSON.parse(malformed.stdout), {});
   assert.match(malformed.stderr, /原任务可继续/);
@@ -264,4 +266,16 @@ test('invalid settings are rejected without modifying existing settings', t => {
   const invalid = spawnSync(process.execPath, [script, 'configure', '--data-dir', dir, '--limit', '8', '--warn', '8', '--handoff', '9', '--json'], { encoding: 'utf8' });
   assert.equal(invalid.status, 1);
   assert.deepEqual(run(dir, 'status', null, ['--json']).settings, { limit: 12, warn: 4, handoff: 8, autoContinue: false });
+});
+
+test('UTF-8 BOM settings preserve preferences and allow hook counting', t => {
+  const dir = fixture(t);
+  const settings = { limit: 12, warn: 4, handoff: 8, autoContinue: false };
+  fs.writeFileSync(path.join(dir, 'settings.json'), '\uFEFF' + JSON.stringify(settings));
+  hook(dir, 'bom-settings', 'UserPromptSubmit', { turn_id: 'first' });
+  hook(dir, 'bom-settings', 'PreModelRequest');
+  const result = run(dir, 'status', null, ['--session', 'bom-settings', '--json']);
+  assert.deepEqual(result.settings, settings);
+  assert.equal(result.state.userPrompts, 1);
+  assert.equal(result.state.modelAttempts, 1);
 });

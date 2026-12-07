@@ -33,7 +33,14 @@ function Invoke-TaskCli([string[]]$CliArgs) {
     if ($LASTEXITCODE -ne 0) { throw ('Codex 命令失败：' + ($CliArgs -join ' ')) }
     return ($cliOutput -join "`n")
 }
-function Set-TaskRuntime([string]$PluginRoot, [string]$RuntimeNode) {
+function Set-TaskRuntime([string]$PluginRoot, [string]$RuntimeNode, [string]$RuntimeDataDir = (Join-Path $env:USERPROFILE '.codex\session-counter-data'), [string]$RuntimeCodexHome) {
+    $runtimeData = [IO.Path]::GetFullPath($RuntimeDataDir)
+    if (-not $RuntimeCodexHome) { $RuntimeCodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' } }
+    $runtimeHome = [IO.Path]::GetFullPath($RuntimeCodexHome)
+    $encodedData = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runtimeData))
+    $encodedHome = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($runtimeHome))
+    $dataExpression = "Buffer.from('" + $encodedData + "','base64').toString('utf8')"
+    $homeExpression = "Buffer.from('" + $encodedHome + "','base64').toString('utf8')"
     $mcp = [ordered]@{ mcpServers = @{ session_counter = [ordered]@{
         command = $RuntimeNode
         args = @((Join-Path $PluginRoot 'scripts\server.mjs'))
@@ -41,6 +48,7 @@ function Set-TaskRuntime([string]$PluginRoot, [string]$RuntimeNode) {
         startup_timeout_sec = 10
         tool_timeout_sec = 15
         default_tools_approval_mode = 'approve'
+        env = @{ SESSION_COUNTER_DATA_DIR = $runtimeData; CODEX_HOME = $runtimeHome }
     } } }
     Write-TaskJson (Join-Path $PluginRoot '.mcp.json') $mcp
     $hooksPath = Join-Path $PluginRoot 'hooks\hooks.json'
@@ -48,9 +56,12 @@ function Set-TaskRuntime([string]$PluginRoot, [string]$RuntimeNode) {
     foreach ($eventProperty in $hooks.hooks.PSObject.Properties) {
         foreach ($entry in @($eventProperty.Value)) {
             foreach ($hook in @($entry.hooks)) {
-                # Windows hooks execute commandWindows through cmd; use the located Node even if absent from the app's PATH.
+                # Codex runs Windows hooks in PowerShell. A quoted executable
+                # needs the call operator; bind Node even when absent from PATH.
                 if ($hook.command -match '^node (.*)$') {
-                    $hook.commandWindows = '"' + $RuntimeNode + '" ' + $Matches[1]
+                    $commandTail = $Matches[1].Replace("p.join(require('node:os').homedir(),'.codex','session-counter-data')", $dataExpression)
+                    $commandTail = $commandTail.Replace('-e "', ('-e "process.env.CODEX_HOME=' + $homeExpression + '; '))
+                    $hook.commandWindows = '& ''' + $RuntimeNode.Replace("'", "''") + ''' ' + $commandTail
                 }
             }
         }
@@ -84,26 +95,34 @@ if (-not (Test-Path -LiteralPath $taskFramework)) {
 if (-not (Test-Path -LiteralPath $taskFramework)) { throw '缺少 Windows .NET Framework 4.x。请在 Windows 功能中安装 .NET Framework 4.8 后重试。' }
 
 $taskRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+$taskDataDir = [IO.Path]::GetFullPath($CounterDataDir)
+$taskCodexHome = if ($env:CODEX_HOME) { [IO.Path]::GetFullPath($env:CODEX_HOME) } else { Join-Path $env:USERPROFILE '.codex' }
 $taskPackage = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 if ($taskRoot -eq [IO.Path]::GetPathRoot($taskRoot).TrimEnd('\') -or $taskRoot -eq [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') -or $taskRoot -eq $taskPackage) {
     throw 'InstallRoot 必须是独立安装文件夹，不能是磁盘根目录、用户目录或当前安装包目录。'
 }
-foreach ($requiredFile in @('overlay\install.ps1', 'overlay\CodexCounterOverlay.exe', 'overlay\CodexCounterWatcher.exe', 'marketplace\plugins\codex-session-counter\scripts\counter.mjs', 'marketplace\plugins\codex-session-counter\scripts\server.mjs')) {
+foreach ($requiredFile in @('overlay\install.ps1', 'overlay\CodexCounterOverlay.exe', 'overlay\CodexCounterWatcher.exe', 'marketplace\plugins\codex-session-counter\scripts\counter.mjs', 'marketplace\plugins\codex-session-counter\scripts\provider.mjs', 'marketplace\plugins\codex-session-counter\scripts\server.mjs')) {
     if (-not (Test-Path -LiteralPath (Join-Path $taskPackage $requiredFile) -PathType Leaf)) { throw "安装包不完整：$requiredFile" }
 }
 
 $taskList = (Invoke-TaskCli @('plugin', 'list', '--json')) | ConvertFrom-Json
 $taskExisting = @($taskList.installed | Where-Object { $_.name -eq 'codex-session-counter' })
 if ($taskExisting.Count -gt 1) { throw '发现多个同名计数插件。请在 Codex 插件设置中只保留一个，再运行本安装程序，避免 hooks 重复计数。' }
+$taskSelector = 'codex-session-counter@codex-session-counter-local'
+$taskPreviousSelector = if ($taskExisting.Count -eq 1) { $taskExisting[0].pluginId } else { $null }
+$taskMigrate = $taskPreviousSelector -and $taskPreviousSelector -ne $taskSelector
 $taskPlan = [ordered]@{
     Codex = $script:taskCli
     Node = $taskNode
     NodeVersion = $taskVersionText
     InstallRoot = $taskRoot
     OverlayRoot = [IO.Path]::GetFullPath($OverlayRoot)
-    CounterDataDir = [IO.Path]::GetFullPath($CounterDataDir)
+    CounterDataDir = $taskDataDir
+    CodexHome = $taskCodexHome
     ExistingPlugin = if ($taskExisting.Count -eq 1) { $taskExisting[0].pluginId } else { $null }
-    PluginAction = if ($taskExisting.Count -eq 1) { 'reuse-existing-marketplace' } else { 'install-dedicated-local-marketplace' }
+    TargetPlugin = $taskSelector
+    PluginAction = if ($taskMigrate) { 'migrate-to-dedicated-local-marketplace' } elseif ($taskExisting.Count -eq 1) { 'upgrade-dedicated-local-marketplace' } else { 'install-dedicated-local-marketplace' }
+    Migration = if ($taskMigrate) { '移除旧插件注册及缓存，保留旧市场源和所有计数设置；改为安装本包专用市场版本，失败时恢复旧插件注册' } else { $null }
     HookTrust = '必须由用户在 Codex 钩子页面审核确认；安装器不会代为信任'
     CheckOnly = [bool]$CheckOnly
 }
@@ -115,26 +134,20 @@ Copy-Item -LiteralPath (Join-Path $taskPackage 'marketplace') -Destination $task
 foreach ($fileName in @('卸载.ps1', '卸载.cmd', '使用说明.md')) {
     Copy-Item -LiteralPath (Join-Path $taskPackage $fileName) -Destination (Join-Path $taskRoot $fileName) -Force
 }
-$taskFreshPlugin = $taskExisting.Count -eq 0
-$taskOwnedPlugin = $taskFreshPlugin
-$taskPriorReceiptPath = Join-Path $taskRoot 'install-receipt.json'
-if (-not $taskFreshPlugin -and (Test-Path -LiteralPath $taskPriorReceiptPath)) {
-    $taskPriorReceipt = Get-Content -LiteralPath $taskPriorReceiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($taskPriorReceipt.pluginId -eq $taskExisting[0].pluginId -and $taskPriorReceipt.ownsPlugin) { $taskOwnedPlugin = $true }
-}
-if ($taskFreshPlugin) {
-    $null = Invoke-TaskCli @('plugin', 'marketplace', 'add', $taskMarket, '--json')
-    $taskSelector = 'codex-session-counter@codex-session-counter-local'
-} else {
-    $taskSelector = $taskExisting[0].pluginId
-    Write-Host "沿用已安装的计数插件：$taskSelector（不添加第二个计数器）"
+Set-TaskRuntime (Join-Path $taskMarket 'plugins\codex-session-counter') $taskNode $taskDataDir $taskCodexHome
+$null = Invoke-TaskCli @('plugin', 'marketplace', 'add', $taskMarket, '--json')
+$taskRemovedPrevious = $false
+try {
+if ($taskMigrate) {
+    Write-Host "迁移计数插件：$taskPreviousSelector → $taskSelector。旧市场源文件及所有计数设置保留；请重新审核更新后的 hooks。"
+    $null = Invoke-TaskCli @('plugin', 'remove', $taskPreviousSelector, '--json')
+    $taskRemovedPrevious = $true
 }
 $taskInstalled = (Invoke-TaskCli @('plugin', 'add', $taskSelector, '--json')) | ConvertFrom-Json
 $taskInstalledRoot = $taskInstalled.installedPath
-if (-not $taskInstalledRoot -or -not (Test-Path -LiteralPath (Join-Path $taskInstalledRoot 'scripts\server.mjs') -PathType Leaf)) { throw 'Codex 返回的插件安装目录无效。' }
-Set-TaskRuntime $taskInstalledRoot $taskNode
-if ($taskOwnedPlugin) { Set-TaskRuntime (Join-Path $taskMarket 'plugins\codex-session-counter') $taskNode }
-$overlayArgs = @{ InstallRoot = $OverlayRoot }
+if (-not $taskInstalledRoot -or -not (Test-Path -LiteralPath (Join-Path $taskInstalledRoot 'scripts\provider.mjs') -PathType Leaf)) { throw 'Codex 返回的插件安装目录无效或缺少当前版本 provider.mjs。' }
+Set-TaskRuntime $taskInstalledRoot $taskNode $taskDataDir $taskCodexHome
+$overlayArgs = @{ InstallRoot = $OverlayRoot; NodePath = $taskNode; CounterPath = (Join-Path $taskInstalledRoot 'scripts\counter.mjs'); CounterDataDir = $taskDataDir; CodexHome = $taskCodexHome }
 if ($NoStart) { $overlayArgs.NoStart = $true }
 if ($NoShortcuts) { $overlayArgs.NoShortcuts = $true }
 & (Join-Path $taskPackage 'overlay\install.ps1') @overlayArgs
@@ -160,7 +173,8 @@ $taskReceipt = [ordered]@{
     installedAt = [DateTime]::UtcNow.ToString('o')
     pluginId = $taskSelector
     pluginInstalledPath = $taskInstalledRoot
-    ownsPlugin = $taskOwnedPlugin
+    ownsPlugin = $true
+    migratedFromPluginId = if ($taskMigrate) { $taskPreviousSelector } else { $null }
     overlayRoot = [IO.Path]::GetFullPath($OverlayRoot)
     shortcuts = -not [bool]$NoShortcuts
     runtimeNode = $taskNode
@@ -173,3 +187,16 @@ Write-Host '程序已安装。请回到 Codex：设置 → 钩子，审核并信
 Write-Host '首次审核必须由你本人完成。右下角独立浮窗只在 Codex 位于前台时显示，其他应用前台时隐藏。'
 Write-Host "安装位置：$taskRoot"
 Write-Host "浮窗位置：$OverlayRoot"
+} catch {
+    $taskInstallError = $_
+    if ($taskRemovedPrevious) {
+        try { $null = Invoke-TaskCli @('plugin', 'remove', $taskSelector, '--json') } catch { }
+        try {
+            $null = Invoke-TaskCli @('plugin', 'add', $taskPreviousSelector, '--json')
+            Write-Warning "安装失败，已恢复旧插件注册：$taskPreviousSelector。旧市场源及计数设置未修改。"
+        } catch {
+            Write-Warning "安装失败且旧插件注册恢复失败；请在 Codex 中重新安装 $taskPreviousSelector。旧市场源及计数设置仍保留。"
+        }
+    }
+    throw $taskInstallError
+}

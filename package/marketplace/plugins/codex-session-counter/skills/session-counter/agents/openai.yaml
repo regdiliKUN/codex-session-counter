@@ -1,4 +1,4 @@
 interface:
   display_name: "会话计数与交接"
-  short_description: "查看本地模型请求与用户回合计数，并在接近上限时准备完整任务交接"
+  short_description: "查看星池聊天的本地请求与用户回合计数，并在接近上限时准备交接"
   default_prompt: "使用 $session-counter 查看当前聊天的计数和交接状态。"

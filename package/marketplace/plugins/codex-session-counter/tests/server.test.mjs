@@ -20,12 +20,14 @@ function fixture(t) {
   fs.mkdirSync(scripts); fs.mkdirSync(assets);
   fs.copyFileSync(serverSource, path.join(scripts, 'server.mjs'));
   fs.copyFileSync(counterSource, path.join(scripts, 'counter.mjs'));
+  fs.copyFileSync(path.join(path.dirname(counterSource), 'provider.mjs'), path.join(scripts, 'provider.mjs'));
   fs.copyFileSync(panelSource, path.join(assets, 'panel.html'));
+  fs.writeFileSync(path.join(root, 'config.toml'), 'model_provider="custom"\n[model_providers.custom]\nbase_url="https://api.xingchiapi.com"\n');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return { root, scripts, data, server: path.join(scripts, 'server.mjs'), counter: path.join(scripts, 'counter.mjs'), panel: path.join(assets, 'panel.html') };
 }
 function hook(f, session, event, extra = {}) {
-  const result = spawnSync(process.execPath, [f.counter, 'hook', '--data-dir', f.data], { input: JSON.stringify({ session_id: session, hook_event_name: event, ...extra }), encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(process.execPath, [f.counter, 'hook', '--data-dir', f.data], { input: JSON.stringify({ session_id: session, hook_event_name: event, ...extra }), encoding: 'utf8', windowsHide: true, env: { ...process.env, CODEX_HOME: f.root } });
   assert.equal(result.status, 0, result.stderr);
 }
 function handler(f) { return createHandler({ counterPath: f.counter, dataDir: f.data, panelPath: f.panel }); }
@@ -58,6 +60,16 @@ test('stdio initializes, ignores notifications, advertises thread UI and an app-
   assert.equal(listed.every(tool => tool.annotations.readOnlyHint), true);
   assert.equal((await client.request('unsupported')).error.code, -32601);
   assert.deepEqual(client.unsolicited, []);
+});
+
+test('stdio initializes through a linked scripts directory', async t => {
+  const f = fixture(t), link = path.join(f.root, 'linked-scripts');
+  fs.symlinkSync(f.scripts, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const client = startClient(t, { ...f, server: path.join(link, 'server.mjs') });
+  const init = await client.request('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test-client', version: '1' } });
+  assert.equal(init.result.serverInfo.name, 'codex-session-counter');
+  assert.deepEqual((await client.request('ping')).result, {});
+  assert.ok((await client.request('tools/list')).result.tools.some(tool => tool.name === 'counter.open'));
 });
 
 test('UI resource is self-contained and uses supported presentation metadata', async t => {
@@ -111,6 +123,20 @@ test('a single recorded session may be selected explicitly without guessing late
   const data = await read(f);
   assert.deepEqual(data.selection, { sessionId: 'only-session', source: 'single' });
   assert.equal(data.state.modelAttempts, 1);
+});
+
+test('an unrelated malformed record does not hide healthy counts or modify damaged files', async t => {
+  const f = fixture(t); hook(f, 'healthy', 'PreModelRequest');
+  const sessions = path.join(f.data, 'sessions');
+  fs.writeFileSync(path.join(sessions, 'broken.json'), '{');
+  fs.writeFileSync(path.join(sessions, 'invalid-shape.json'), '{}');
+  const response = await handler(f)({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'counter.open', arguments: { session_id: 'healthy' } } });
+  assert.equal(response.isError, undefined);
+  assert.equal(response.structuredContent.state.modelAttempts, 1);
+  assert.equal(response.structuredContent.unreadableSessionFiles, 2);
+  assert.match(response.content[0].text, /2 条本地记录无法读取/);
+  assert.equal(fs.readFileSync(path.join(sessions, 'broken.json'), 'utf8'), '{');
+  assert.equal(fs.readFileSync(path.join(sessions, 'invalid-shape.json'), 'utf8'), '{}');
 });
 
 test('counter read works with all Node network entrypoints denied', async t => {

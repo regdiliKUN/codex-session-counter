@@ -28,7 +28,9 @@ internal static class WatcherProgram
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
     private static readonly string BaseDirectory = AppDomain.CurrentDomain.BaseDirectory;
     private static readonly string RuntimeDirectory = Path.Combine(BaseDirectory, "runtime");
-    private static readonly string CodexDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+    private static readonly Dictionary<string, object> RuntimeConfiguration = LoadRuntimeConfiguration(Path.Combine(BaseDirectory, "provider-runtime.json"));
+    private static readonly string CodexDirectory = ResolveCodexDirectory(RuntimeConfiguration, Environment.GetEnvironmentVariable("CODEX_HOME"));
+    private static readonly string CounterDataDirectory = ResolveCounterDirectory(RuntimeConfiguration, CodexDirectory);
     private static IntPtr lastCodexWindow;
 
     private sealed class UiSummary
@@ -38,6 +40,44 @@ internal static class WatcherProgram
         internal bool HasDraftMarker;
         internal bool HasChatToolbar;
         internal bool Truncated;
+    }
+
+    private static Dictionary<string, object> LoadRuntimeConfiguration(string runtimePath)
+    {
+        try { return ReadObject(runtimePath); }
+        catch (Exception) { return null; }
+    }
+
+    private static string AbsoluteDirectory(object value)
+    {
+        string directory = value as string;
+        if (String.IsNullOrWhiteSpace(directory)) return null;
+        try
+        {
+            if (!Path.IsPathRooted(directory)) return null;
+            string absolute = Path.GetFullPath(directory);
+            // Reject drive-relative (C:folder) and root-relative (\folder) paths.
+            if (!String.Equals(Path.GetPathRoot(directory), Path.GetPathRoot(absolute), StringComparison.OrdinalIgnoreCase)) return null;
+            return absolute;
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static string ConfiguredDirectory(Dictionary<string, object> runtime, string key)
+    {
+        object value;
+        return runtime != null && runtime.TryGetValue(key, out value) ? AbsoluteDirectory(value) : null;
+    }
+
+    private static string ResolveCodexDirectory(Dictionary<string, object> runtime, string environmentHome)
+    {
+        return ConfiguredDirectory(runtime, "codexHome") ?? AbsoluteDirectory(environmentHome) ??
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+    }
+
+    private static string ResolveCounterDirectory(Dictionary<string, object> runtime, string codexDirectory)
+    {
+        return ConfiguredDirectory(runtime, "counterDataDir") ?? Path.Combine(codexDirectory, "session-counter-data");
     }
 
     [STAThread]
@@ -118,9 +158,11 @@ internal static class WatcherProgram
             diagnostics["hasChatToolbar"] = ui.HasChatToolbar;
             diagnostics["uiaTruncated"] = ui.Truncated;
             Resolve(snapshot, ui);
+            ApplyProviderScope(snapshot, Path.Combine(BaseDirectory, "provider-runtime.json"));
         }
         catch (Exception error)
         {
+            snapshot["visible"] = false;
             snapshot["sessionId"] = null;
             snapshot["status"] = "unconfirmed";
             snapshot["label"] = "聊天未确认";
@@ -128,6 +170,51 @@ internal static class WatcherProgram
             diagnostics["errorType"] = error.GetType().Name;
         }
         WriteSnapshot(snapshot, diagnostics, diagnostic);
+    }
+
+    private static void ApplyProviderScope(Dictionary<string, object> snapshot, string runtimePath)
+    {
+        // Use the hook's own policy, so aliases, official mode and old chats
+        // cannot disagree between the counter and the native overlay.
+        object session;
+        snapshot.TryGetValue("sessionId", out session);
+        string sessionId = session as string;
+        if ((sessionId == null && !String.Equals(snapshot["status"] as string, "draft", StringComparison.Ordinal)) ||
+            !ProviderAllowed(runtimePath, sessionId))
+        {
+            snapshot["visible"] = false;
+            snapshot["status"] = "provider_inactive";
+            snapshot["detail"] = "仅在已确认的星池聊天中显示";
+        }
+    }
+
+    private static bool ProviderAllowed(string runtimePath, string sessionId)
+    {
+        try
+        {
+            Dictionary<string, object> runtime = ReadObject(runtimePath);
+            object node, counter;
+            if (runtime == null || !runtime.TryGetValue("nodePath", out node) || !(node is string) ||
+                !runtime.TryGetValue("counterPath", out counter) || !(counter is string) ||
+                !File.Exists((string)node) || !File.Exists((string)counter)) return false;
+            if (sessionId != null && !Regex.IsMatch(sessionId, "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$")) return false;
+            string arguments = "\"" + (string)counter + "\" scope";
+            if (sessionId != null) arguments += " --session \"" + sessionId + "\"";
+            ProcessStartInfo start = new ProcessStartInfo((string)node, arguments) {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            start.EnvironmentVariables["CODEX_HOME"] = CodexDirectory;
+            using (Process process = Process.Start(start))
+            {
+                if (!process.WaitForExit(2000)) { process.Kill(); return false; }
+                if (process.ExitCode != 0) return false;
+                Dictionary<string, object> result = Json.DeserializeObject(process.StandardOutput.ReadToEnd()) as Dictionary<string, object>;
+                object active;
+                return result != null && result.TryGetValue("active", out active) && active is bool && (bool)active;
+            }
+        }
+        catch (Exception) { return false; }
     }
 
     private static void Position(Dictionary<string, object> snapshot, IntPtr window)
@@ -238,7 +325,7 @@ internal static class WatcherProgram
         snapshot["label"] = "当前聊天 · 尚无记录";
         snapshot["detail"] = "等待可信 hooks 记录";
         snapshot["status"] = "no_record";
-        string sessions = Path.Combine(CodexDirectory, "session-counter-data", "sessions");
+        string sessions = Path.Combine(CounterDataDirectory, "sessions");
         if (!Directory.Exists(sessions)) return;
         string[] matches = Directory.GetFiles(sessions, sessionId + "-*.json", SearchOption.TopDirectoryOnly);
         if (matches.Length != 1) { if (matches.Length > 1) snapshot["detail"] = "计数文件不唯一"; return; }
@@ -287,7 +374,7 @@ internal static class WatcherProgram
 
     private static long ReadLimit()
     {
-        Dictionary<string, object> settings = ReadObject(Path.Combine(CodexDirectory, "session-counter-data", "settings.json"));
+        Dictionary<string, object> settings = ReadObject(Path.Combine(CounterDataDirectory, "settings.json"));
         object value;
         long limit;
         return settings != null && settings.TryGetValue("limit", out value) && NonnegativeInteger(value, out limit) && limit > 0 ? limit : 100;
