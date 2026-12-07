@@ -3,6 +3,8 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $fixture = Join-Path $env:TEMP ('counter-watcher-provider-' + [Guid]::NewGuid().ToString('N'))
 $previousHome = $env:CODEX_HOME
+$codexDirectoryField = $null
+$previousCodexDirectory = $null
 $utf8 = New-Object Text.UTF8Encoding($false)
 New-Item -Path $fixture -ItemType Directory | Out-Null
 try {
@@ -16,7 +18,14 @@ try {
     New-Item -Path $sessions -ItemType Directory | Out-Null
     $transcript = Join-Path $sessions 'rollout-fixture-session.jsonl'
     $assembly = [Reflection.Assembly]::LoadFrom((Join-Path $repo 'package\overlay\CodexCounterWatcher.exe'))
-    $method = $assembly.GetType('WatcherProgram').GetMethod('ApplyProviderScope', [Reflection.BindingFlags]'Static,NonPublic')
+    $watcherType = $assembly.GetType('WatcherProgram')
+    # Other watcher tests run in the same PowerShell process in CI. Their
+    # assembly has already cached startup paths, so environment changes alone
+    # cannot bind this test to its own synthetic Codex home.
+    $codexDirectoryField = $watcherType.GetField('CodexDirectory', [Reflection.BindingFlags]'Static,NonPublic')
+    $previousCodexDirectory = $codexDirectoryField.GetValue($null)
+    $codexDirectoryField.SetValue($null, [string][IO.Path]::GetFullPath($fixture))
+    $method = $watcherType.GetMethod('ApplyProviderScope', [Reflection.BindingFlags]'Static,NonPublic')
     $cases = @(
         @{ Name='star-draft-shows'; Config=$star; Session=$null; Provider=$null; Status='draft'; Want=$true },
         @{ Name='official-draft-hides'; Config="model_provider='openai'`n"; Session=$null; Provider=$null; Status='draft'; Want=$false },
@@ -46,6 +55,7 @@ try {
     }
     $results | ConvertTo-Json
 } finally {
+    if ($null -ne $codexDirectoryField) { $codexDirectoryField.SetValue($null, $previousCodexDirectory) }
     $env:CODEX_HOME = $previousHome
     # The only deletion target is this freshly-created fixture in TEMP.
     if ([IO.Path]::GetFullPath($fixture).StartsWith([IO.Path]::GetFullPath($env:TEMP) + '\', [StringComparison]::OrdinalIgnoreCase)) {
