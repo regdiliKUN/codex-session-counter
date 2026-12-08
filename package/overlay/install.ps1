@@ -1,6 +1,10 @@
 ﻿[CmdletBinding()]
 param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'CodexSessionCounterOverlay'),
+    [string]$NodePath,
+    [string]$CounterPath = (Join-Path $env:LOCALAPPDATA 'CodexSessionCounter\marketplace\plugins\codex-session-counter\scripts\counter.mjs'),
+    [string]$CounterDataDir = (Join-Path $env:USERPROFILE '.codex\session-counter-data'),
+    [string]$CodexHome,
     [switch]$NoStart,
     [switch]$NoShortcuts
 )
@@ -36,6 +40,21 @@ $packageFiles = @(Get-ChildItem -LiteralPath $sourceRoot -File | Where-Object {
 })
 foreach ($packageFile in $packageFiles) {
     Copy-Item -LiteralPath $packageFile.FullName -Destination (Join-Path $resolvedRoot $packageFile.Name) -Force
+}
+
+if (-not $NodePath) {
+    $nodeCommand = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($nodeCommand) { $NodePath = $nodeCommand.Source }
+}
+if ($NodePath -and -not (Test-Path -LiteralPath $NodePath -PathType Leaf)) {
+    throw "Node.js executable was not found: $NodePath"
+}
+if ($NodePath -and (Test-Path -LiteralPath $CounterPath -PathType Leaf)) {
+    if (-not $CodexHome) { $CodexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' } }
+    $providerRuntime = @{ nodePath = [IO.Path]::GetFullPath($NodePath); counterPath = [IO.Path]::GetFullPath($CounterPath); counterDataDir = [IO.Path]::GetFullPath($CounterDataDir); codexHome = [IO.Path]::GetFullPath($CodexHome) }
+    [IO.File]::WriteAllText((Join-Path $resolvedRoot 'provider-runtime.json'), (($providerRuntime | ConvertTo-Json) + "`r`n"), (New-Object Text.UTF8Encoding($false)))
+} elseif (-not $NoStart) {
+    throw 'Provider detection requires Node.js and the installed counter script. Use -NodePath and -CounterPath to specify them.'
 }
 
 $shortcutPaths = @()

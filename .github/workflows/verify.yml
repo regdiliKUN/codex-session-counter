@@ -26,9 +26,17 @@ jobs:
       - name: Build release ZIP
         shell: powershell
         run: ./scripts/build-release.ps1
-      - name: Run watcher regression without starting GUI
+      - name: Run watcher and overlay regressions
         shell: powershell
-        run: ./tests/watcher.test.ps1
+        run: |
+          # Each WinForms fixture needs its own CLR and thread exception mode.
+          # Never retain controls, static paths or test helper types across runs.
+          foreach ($script in @('watcher.test.ps1', 'watcher-provider.test.ps1', 'watcher-paths.test.ps1', 'overlay-dpi.test.ps1', 'overlay-lifecycle.test.ps1')) {
+            & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "./tests/$script"
+            if ($LASTEXITCODE -ne 0) { throw "Regression failed: $script" }
+          }
+          & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File ./tests/overlay-lifecycle.test.ps1 -StartupFixture
+          if ($LASTEXITCODE -ne 0) { throw 'Regression failed: overlay startup fixture' }
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: codex-session-counter-windows-preview

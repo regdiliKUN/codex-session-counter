@@ -1,9 +1,10 @@
 ﻿[CmdletBinding()]
 param(
-    [string]$OutputPath = (Join-Path $PSScriptRoot 'CodexCounterOverlay.exe')
+    [string]$OutputPath
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $OutputPath) { $OutputPath = Join-Path $PSScriptRoot 'CodexCounterOverlay.exe' }
 $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compilerPath)) {
     $compilerPath = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe'

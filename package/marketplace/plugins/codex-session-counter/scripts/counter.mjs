@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { scopeActive } from './provider.mjs';
 
 const DEFAULTS = Object.freeze({ limit: 100, warn: 70, handoff: 80, autoContinue: false });
 const EVENTS = new Set(['SessionStart', 'UserPromptSubmit', 'PreModelRequest', 'PostModelRequest', 'PreToolUse', 'Stop']);
@@ -19,7 +20,7 @@ function dataRoot(options) {
   return path.resolve(options['data-dir'] || process.env.PLUGIN_DATA || path.join(os.homedir(), '.codex', 'session-counter-data'));
 }
 function readJson(file, fallback) {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); }
   catch (error) { if (error.code === 'ENOENT') return fallback; throw error; }
 }
 function writeAtomic(file, value) {
@@ -160,7 +161,7 @@ function ensureHandoff(root, state, config) {
 }
 function handoffInstruction(root, state, config) {
   const files = ensureHandoff(root, state, config);
-  const authorization = config.autoContinue ? '已启用同任务自动接续：仅续做当前已授权未完工作，不扩大任务/权限，不因此向其他聊天或第三方发送消息，完成即停。' : '新建聊天须有用户授权；沿用已有授权，不要重复确认。没有授权先保存状态并说明下一步。';
+  const authorization = `执行交接前先运行本脚本 scope --session "${state.sessionId}"；仅 active:true 时继续，切回官方后忽略旧计数提醒并继续原任务。` + (config.autoContinue ? '已启用同任务自动接续：仅续做当前已授权未完工作，不扩大任务/权限，不因此向其他聊天或第三方发送消息，完成即停。' : '新建聊天须有用户授权；沿用已有授权，不要重复确认。没有授权先保存状态并说明下一步。');
   return `${summary(state, config)}\n已到提前交接阈值，请立即保存进度并转交，预留请求余量。${authorization} 交接文件：${files.markdown}。先检查 handoffTargetSessionId 及文件，已有接续聊天不要重复创建；替换全部占位内容，写清目标/授权/成果路径/验证/剩余任务。未完工作用 create_thread 创建接续聊天，传此文件和继续指令；任务已经完成则记录完成，不开空聊天。创建成功后把真实新聊天ID写回文件，并运行本脚本 record-handoff --data-dir "${root}" --session "${state.sessionId}" --target-session <真实新聊天ID> --json。queued的clientThreadId 不能当作真实新聊天 ID，等待创建成功再记录回执。回执后结束旧聊天的已转交工作，避免重复推进。脚本本身未创建聊天。`;
 }
 function subagentContext(root, state, config, input) {
@@ -181,14 +182,10 @@ function contextOutput(event, context, warning) {
   if (warning) output.systemMessage = warning;
   return output;
 }
-function panelOpeningInstruction(state, config, event) {
-  if (!['SessionStart', 'UserPromptSubmit'].includes(event) || state.panelPromptedAt || state.modelAttempts >= config.handoff) return '';
-  state.panelPromptedAt = now();
-  return `\n用户已选择本聊天默认打开紧凑会话计数。请立即调用 counter.open（工具名映射 mcp__session_counter__counter_open），参数为 ${JSON.stringify({ session_id: state.sessionId })}，打开后继续用户任务。只查看这个明确的聊天 ID，不选择其他聊天。工具不可用或未取得显示证据时请准确说明，不能假称已打开。不为界面另外发起模型请求。此标志仅代表已提示，不代表面板已成功显示；同一聊天只提示一次，用户仍可手动重新打开。`;
-}
 function handleHook(root, input) {
   const event = input.hook_event_name;
   if (!EVENTS.has(event)) return {};
+  if (!scopeActive(input)) return {};
   const config = settings(root);
   return changeState(root, input.session_id, event, state => {
     recordEvent(state, input);
@@ -197,16 +194,15 @@ function handleHook(root, input) {
       // Codex supplies agent_id for subagent hooks while session_id remains the
       // parent's. A child must not consume the parent's one-time handoff signal.
       if (validId(input.agent_id)) return subagentContext(root, state, config, input);
-      const panelInstruction = panelOpeningInstruction(state, config, event);
       if (state.modelAttempts >= config.handoff && !state.handoffNotifiedAt && !state.handoffCompletedAt) {
         state.handoffNotifiedAt = now();
         return contextOutput(event, handoffInstruction(root, state, config), '会话计数：已到提前交接阈值，请保存进度并接续剩余任务。');
       }
       if (state.modelAttempts >= config.warn && state.modelAttempts < config.handoff && !state.warnNotifiedAt) {
         state.warnNotifiedAt = now();
-        return contextOutput(event, `${summary(state, config)}\n已进入提醒区间，请在本阶段整理成果；达到交接阈值时优先保存与接续未完成任务。${panelInstruction}`, '会话计数：接近参考上限，已预留交接余量。');
+        return contextOutput(event, `${summary(state, config)}\n已进入提醒区间，请在本阶段整理成果；达到交接阈值时优先保存与接续未完成任务。`, '会话计数：接近参考上限，已预留交接余量。');
       }
-      if (event === 'SessionStart' || event === 'UserPromptSubmit') return contextOutput(event, `${summary(state, config)}${panelInstruction}`);
+      if (event === 'SessionStart' || event === 'UserPromptSubmit') return contextOutput(event, summary(state, config));
       return {};
     }
     if (event === 'Stop' && !validId(input.agent_id) && state.modelAttempts >= config.handoff && !state.handoffCompletedAt && !state.stopContinuationSentAt && input.stop_hook_active !== true) {
@@ -226,11 +222,26 @@ function status(root, sessionId) {
   let files;
   try { files = fs.readdirSync(path.join(root, 'sessions')).filter(file => file.endsWith('.json')); }
   catch (error) { if (error.code === 'ENOENT') files = []; else throw error; }
-  const sessions = files.map(file => readJson(path.join(root, 'sessions', file), null)).filter(Boolean).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  return { settings: config, coverageNote: COVERAGE, sessions };
+  let unreadableSessionFiles = 0;
+  const sessions = files.flatMap(file => {
+    try {
+      const value = readJson(path.join(root, 'sessions', file), null);
+      if (value === null) return [];
+      if (value.schemaVersion !== 1 || !validId(value.sessionId) || typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt))) {
+        unreadableSessionFiles += 1;
+        return [];
+      }
+      return [value];
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      unreadableSessionFiles += 1;
+      return [];
+    }
+  }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return { settings: config, coverageNote: COVERAGE, sessions, unreadableSessionFiles };
 }
 function parseArgs(argv) {
-  const commands = new Set(['hook', 'status', 'configure', 'prepare-handoff', 'record-handoff']);
+  const commands = new Set(['hook', 'status', 'scope', 'configure', 'prepare-handoff', 'record-handoff']);
   let command = null;
   const options = {};
   for (let index = 0; index < argv.length; index += 1) {
@@ -255,6 +266,10 @@ function main() {
     command = parsed.command;
     const options = parsed.options;
     const root = dataRoot(options);
+    if (command === 'scope') {
+      printJson({ active: scopeActive({ session_id: options.session }, true) });
+      return;
+    }
     if (command === 'hook') {
       const raw = fs.readFileSync(0, 'utf8');
       const input = raw.trim() ? JSON.parse(raw) : {};
