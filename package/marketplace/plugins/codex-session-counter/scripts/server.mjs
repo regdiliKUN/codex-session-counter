@@ -51,7 +51,7 @@ function validateArguments(args) {
 export function tools() {
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
   return [
-    { name: 'counter.open', title: '会话计数', description: '星池新聊天按 hook 提示调用一次，或由用户主动要求查看时调用；官方模式不自动打开。默认显示紧凑计数条，详情按需展开。显式传入当前聊天真实 session_id，不另开侧栏或重复打开，不猜测聊天 ID。', inputSchema, annotations, _meta: { ui: { resourceUri: RESOURCE_URI }, 'openai/ui': { entrypoints: [{ type: 'thread' }] } } },
+    { name: 'counter.open', title: '会话计数', description: '仅在用户主动要求查看会话计数时调用；新聊天不自动打开，官方模式不适用。默认显示紧凑计数条，详情按需展开。显式传入当前聊天真实 session_id，不另开侧栏或重复打开，不猜测聊天 ID。', inputSchema, annotations, _meta: { ui: { resourceUri: RESOURCE_URI }, 'openai/ui': { entrypoints: [{ type: 'thread' }] } } },
     { name: 'counter.status', title: '读取会话计数', description: '读取本机计数与聊天选择列表；仅供插件界面调用，不访问网络或请求模型。', inputSchema, annotations, _meta: { ui: { visibility: ['app'] } } },
   ];
 }

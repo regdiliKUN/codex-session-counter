@@ -168,30 +168,23 @@ test('handoff cannot be acknowledged before preparation or with the same source 
   assert.equal(state(dir, 'unprepared'), null);
 });
 
-test('default panel prompt is once per parent chat and survives resume and compact', t => {
+test('new chats never ask the model to open the panel, so no extra model requests are spent', t => {
   const dir = fixture(t);
-  const child = hook(dir, 'default-panel', 'SessionStart', { source: 'startup', agent_id: 'child-ui' });
-  assert.deepEqual(child, {});
-  assert.equal(state(dir, 'default-panel').panelPromptedAt, null);
-  const first = hook(dir, 'default-panel', 'UserPromptSubmit', { turn_id: 'first-parent-turn' });
-  assert.match(first.hookSpecificOutput.additionalContext, /mcp__session_counter__counter_open/);
-  assert.match(first.hookSpecificOutput.additionalContext, /"session_id":"default-panel"/);
-  assert.match(first.hookSpecificOutput.additionalContext, /仅代表已提示，不代表面板已成功显示/);
-  const promptedAt = state(dir, 'default-panel').panelPromptedAt;
-  assert.ok(promptedAt);
-  for (const source of ['resume', 'compact']) {
-    const repeated = hook(dir, 'default-panel', 'SessionStart', { source });
-    assert.doesNotMatch(repeated.hookSpecificOutput.additionalContext, /counter.open/);
+  const outputs = [
+    hook(dir, 'no-auto-panel', 'SessionStart', { source: 'startup' }),
+    hook(dir, 'no-auto-panel', 'UserPromptSubmit', { turn_id: 'first-parent-turn' }),
+    hook(dir, 'no-auto-panel', 'SessionStart', { source: 'resume' }),
+    hook(dir, 'no-auto-panel', 'UserPromptSubmit', { turn_id: 'second-parent-turn' }),
+  ];
+  for (const output of outputs) {
+    assert.match(output.hookSpecificOutput.additionalContext, /会话计数/);
+    assert.doesNotMatch(output.hookSpecificOutput.additionalContext, /counter.open|counter_open/);
   }
-  const repeated = hook(dir, 'default-panel', 'UserPromptSubmit', { turn_id: 'second-parent-turn' });
-  assert.doesNotMatch(repeated.hookSpecificOutput.additionalContext, /counter.open/);
-  assert.equal(state(dir, 'default-panel').panelPromptedAt, promptedAt);
-  assert.equal(state(dir, 'default-panel').modelAttempts, 0);
-  const separate = hook(dir, 'separate-chat', 'SessionStart', { source: 'startup' });
-  assert.match(separate.hookSpecificOutput.additionalContext, /counter.open/);
+  assert.equal(state(dir, 'no-auto-panel').panelPromptedAt, null);
+  assert.equal(state(dir, 'no-auto-panel').modelAttempts, 0);
 });
 
-test('handoff takes priority over a first panel prompt at the low isolated threshold', t => {
+test('handoff instruction carries no panel prompt at the low isolated threshold', t => {
   const dir = fixture(t);
   run(dir, 'configure', null, ['--limit', '8', '--warn', '2', '--handoff', '3', '--json']);
   attempt(dir, 'handoff-priority', 3);

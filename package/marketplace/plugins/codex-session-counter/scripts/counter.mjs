@@ -182,11 +182,6 @@ function contextOutput(event, context, warning) {
   if (warning) output.systemMessage = warning;
   return output;
 }
-function panelOpeningInstruction(state, config, event) {
-  if (!['SessionStart', 'UserPromptSubmit'].includes(event) || state.panelPromptedAt || state.modelAttempts >= config.handoff) return '';
-  state.panelPromptedAt = now();
-  return `\n用户已选择本聊天默认打开紧凑会话计数。请立即调用 counter.open（工具名映射 mcp__session_counter__counter_open），参数为 ${JSON.stringify({ session_id: state.sessionId })}，打开后继续用户任务。只查看这个明确的聊天 ID，不选择其他聊天。工具不可用或未取得显示证据时请准确说明，不能假称已打开。不为界面另外发起模型请求。此标志仅代表已提示，不代表面板已成功显示；同一聊天只提示一次，用户仍可手动重新打开。`;
-}
 function handleHook(root, input) {
   const event = input.hook_event_name;
   if (!EVENTS.has(event)) return {};
@@ -199,16 +194,15 @@ function handleHook(root, input) {
       // Codex supplies agent_id for subagent hooks while session_id remains the
       // parent's. A child must not consume the parent's one-time handoff signal.
       if (validId(input.agent_id)) return subagentContext(root, state, config, input);
-      const panelInstruction = panelOpeningInstruction(state, config, event);
       if (state.modelAttempts >= config.handoff && !state.handoffNotifiedAt && !state.handoffCompletedAt) {
         state.handoffNotifiedAt = now();
         return contextOutput(event, handoffInstruction(root, state, config), '会话计数：已到提前交接阈值，请保存进度并接续剩余任务。');
       }
       if (state.modelAttempts >= config.warn && state.modelAttempts < config.handoff && !state.warnNotifiedAt) {
         state.warnNotifiedAt = now();
-        return contextOutput(event, `${summary(state, config)}\n已进入提醒区间，请在本阶段整理成果；达到交接阈值时优先保存与接续未完成任务。${panelInstruction}`, '会话计数：接近参考上限，已预留交接余量。');
+        return contextOutput(event, `${summary(state, config)}\n已进入提醒区间，请在本阶段整理成果；达到交接阈值时优先保存与接续未完成任务。`, '会话计数：接近参考上限，已预留交接余量。');
       }
-      if (event === 'SessionStart' || event === 'UserPromptSubmit') return contextOutput(event, `${summary(state, config)}${panelInstruction}`);
+      if (event === 'SessionStart' || event === 'UserPromptSubmit') return contextOutput(event, summary(state, config));
       return {};
     }
     if (event === 'Stop' && !validId(input.agent_id) && state.modelAttempts >= config.handoff && !state.handoffCompletedAt && !state.stopContinuationSentAt && input.stop_hook_active !== true) {
