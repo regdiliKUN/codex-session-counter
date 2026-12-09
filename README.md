@@ -66,4 +66,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1
 
 ## 许可证
 
-本项目代码采用 [MIT License](LICENSE)，版权所有 2026 codex-session-counter contributors。运行所需的 Codex、Node.js、Windows 与 .NET 由各自提供方许可；本仓库不分发这些运行时，也不对第三方权利作额外声明。
+本项目代码采用 [GNU AGPL-3.0 License](LICENSE)，版权所有 2026 codex-session-counter contributors。运行所需的 Codex、Node.js、Windows 与 .NET 由各自提供方许可；本仓库不分发这些运行时，也不对第三方权利作额外声明。

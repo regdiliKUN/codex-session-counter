@@ -33,4 +33,4 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1
 ```
 
-输出为 `dist/codex-session-counter-windows.zip`。普通安装无需重新编译。本项目代码采用 MIT 许可证，系统运行时由各自提供方许可。
+输出为 `dist/codex-session-counter-windows.zip`。普通安装无需重新编译。本项目代码采用 AGPL-3.0 许可证，系统运行时由各自提供方许可。

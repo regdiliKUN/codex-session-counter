@@ -2,7 +2,7 @@
   "name": "codex-session-counter",
   "version": "0.1.1",
   "private": true,
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "description": "Local Codex hook counters and a Windows desktop overlay (preview)",
   "engines": {
     "node": ">=20"
