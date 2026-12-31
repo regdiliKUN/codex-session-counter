@@ -21,6 +21,7 @@ function fixture(t) {
   fs.copyFileSync(serverSource, path.join(scripts, 'server.mjs'));
   fs.copyFileSync(counterSource, path.join(scripts, 'counter.mjs'));
   fs.copyFileSync(path.join(path.dirname(counterSource), 'provider.mjs'), path.join(scripts, 'provider.mjs'));
+  fs.copyFileSync(path.join(path.dirname(counterSource), 'handoff.mjs'), path.join(scripts, 'handoff.mjs'));
   fs.copyFileSync(panelSource, path.join(assets, 'panel.html'));
   fs.writeFileSync(path.join(root, 'config.toml'), 'model_provider="custom"\n[model_providers.custom]\nbase_url="https://api.xingchiapi.com"\n');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -202,6 +203,28 @@ test('panel polls without a model message and keeps the user-selected session wh
   hook(f, 'beta', 'PreModelRequest'); elements.get('status').textContent = ''; intervals[0]();
   await waitFor(() => elements.get('status').textContent.includes('本地读取正常'));
   assert.equal(elements.get('live-count').textContent, '1'); assert.match(elements.get('selection').textContent, /alpha/);
+  for (let i = 0; i < 3; i++) hook(f, 'alpha', 'PostModelRequest', { status: 'failed', http_status_code: 429 });
+  intervals[0]();
+  await waitFor(() => elements.get('compact-meta').textContent.includes('429'));
+  assert.match(elements.get('progress-text').textContent, /连续失败 3 次/);
+  hook(f, 'alpha', 'PostModelRequest', { status: 'completed' });
+  const cli = (...args) => {
+    const result = spawnSync(process.execPath, [f.counter, ...args, '--session', 'alpha', '--data-dir', f.data, '--json'], {
+      env: { ...process.env, CODEX_HOME: f.root }, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  cli('prepare-handoff');
+  cli('record-handoff', '--target-session', 'beta');
+  intervals[0]();
+  await waitFor(() => elements.get('compact-meta').textContent.includes('待回复'));
+  hook(f, 'beta', 'PostModelRequest', { status: 'completed' });
+  intervals[0]();
+  await waitFor(() => elements.get('compact-meta').textContent === '接续已有回复');
+  hook(f, 'alpha', 'SessionStart', { source: 'resume' });
+  intervals[0]();
+  await waitFor(() => elements.get('compact-meta').textContent === '旧会话已唤醒');
+  assert.match(elements.get('progress-text').textContent, /避免重复执行/);
+  assert.doesNotMatch(JSON.stringify(await read(f, { session_id: 'alpha' })), /handoffScheduleKeys|handoffFiles|handoffTurnHash|handoffTargetSessionId|pendingFailure/);
   assert.ok(sent.filter(message => message.method === 'tools/call').slice(-2).every(message => message.params.arguments.session_id === 'alpha'));
   assert.equal(sent.some(message => message.method === 'ui/message'), false);
 });

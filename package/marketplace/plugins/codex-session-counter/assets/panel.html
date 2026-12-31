@@ -87,6 +87,33 @@
         if (value?.schemaVersion === 1) return value;
         return null;
       }
+      function handoffStatus(state) {
+        const info = state.handoff || {};
+        const stages = {
+          prepared: ['已备交接文件', '已准备交接文件，尚未登记接续会话。'],
+          recorded: ['已登记 · 待启动', '已登记接续会话，尚未观察到主代理请求。'],
+          started: ['已启动 · 待回复', '接续会话已发起请求，尚无主代理成功回复记录。'],
+          responded: ['接续已有回复', '已观察到接续会话的主代理成功请求。'],
+        };
+        let [label, stage] = stages[info.phase] || ['', ''];
+        const details = [stage];
+        let alert = false;
+        if (info.targetArchived) { label = '接续有归档记录'; details.push('接续会话有归档记录，请核对最新进度。'); }
+        if (info.sourceResumed) { label = '旧会话已唤醒'; details.push('旧会话再次启动，请核对接续方，避免重复执行。'); alert = true; }
+        if (info.schedule === 'source' && info.phase === 'prepared') details.push('本会话有定时任务，交接后请核对其目标。');
+        if (info.schedule === 'target') details.push('原定时任务已指向接续方，请核实下次触发。');
+        if (info.schedule === 'unverified') { label = '定时任务待核实'; details.push('尚未确认原定时任务已迁移。'); alert = true; }
+        if (info.schedule === 'source' && info.phase !== 'prepared') {
+          label = '定时任务仍在旧会话'; details.push('原定时任务仍指向旧会话，请核对绑定。'); alert = true;
+        }
+        if (state.failureStreak >= 3) {
+          const code = state.failureHttpStatus;
+          label = '连续失败 ' + state.failureStreak + ' 次' + (code ? ' · ' + code : '');
+          details.unshift(label + '。' + (code === 413 ? '请求过大，请检查上下文。' : code === 429 ? '请求受限，请等待恢复。' : '请核对连接和服务状态。'));
+          alert = true;
+        }
+        return { label, text: details.join(''), alert };
+      }
       function render(data) {
         if (!data || data.schemaVersion !== 1 || !Array.isArray(data.sessions)) return;
         const chosen = data.selection?.sessionId || null;
@@ -129,8 +156,12 @@
           $('progress').setAttribute('aria-valuenow', Math.min(state.modelAttempts, settings.limit));
           $('warn-label').textContent = `${settings.warn} 提醒`; $('handoff-label').textContent = `${settings.handoff} 准备交接`; $('limit-label').textContent = `${settings.limit} 参考上限`;
           const phase = state.modelAttempts >= settings.handoff ? '已达到提前交接参考值，请优先保存进度并准备接续。' : state.modelAttempts >= settings.warn ? '已进入提醒区间，请整理阶段成果并预留交接余量。' : '计数正在记录，尚未达到提醒参考值。';
-          $('progress-text').textContent = phase;
-          if (state.modelAttempts >= settings.handoff) $('compact-meta').textContent = '已到提前交接参考值';
+          const health = handoffStatus(state);
+          $('progress-text').textContent = health.text || phase;
+          if (health.label) $('compact-meta').textContent = health.label;
+          else if (state.modelAttempts >= settings.handoff) $('compact-meta').textContent = '已到提前交接参考值';
+          if (health.alert) $('fill').style.background = '#ff9689';
+          else if (state.handoff?.phase === 'responded') $('fill').style.background = '#63d6ae';
           $('agents').replaceChildren();
           for (const agent of agents) { const row = document.createElement('tr'); const label = document.createElement('td'); label.textContent = agent.agentId || '主代理'; const value = document.createElement('td'); value.textContent = agent.modelAttempts; row.append(label, value); $('agents').append(row); }
           if (!agents.length) { const row = document.createElement('tr'); const cell = document.createElement('td'); cell.colSpan = 2; cell.textContent = '暂无代理分项记录'; row.append(cell); $('agents').append(row); }

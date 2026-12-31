@@ -272,3 +272,182 @@ test('UTF-8 BOM settings preserve preferences and allow hook counting', t => {
   assert.equal(result.state.userPrompts, 1);
   assert.equal(result.state.modelAttempts, 1);
 });
+
+function prepareTransfer(dir, from = 'old') {
+  run(dir, 'configure', null, ['--limit', '6', '--warn', '1', '--handoff', '2', '--json']);
+  attempt(dir, from, 2, { turn_id: 'original-turn' });
+  hook(dir, from, 'PreToolUse', { turn_id: 'original-turn' });
+}
+function receipt(dir, from = 'old', to = 'next') {
+  return run(dir, 'record-handoff', null, ['--session', from, '--target-session', to, '--json']);
+}
+function heartbeat(dir, name, target, status = 'ACTIVE') {
+  const folder = path.join(dir, 'codex-home', 'automations', name);
+  fs.mkdirSync(folder, { recursive: true });
+  const file = path.join(folder, 'automation.toml');
+  fs.writeFileSync(file, ['kind = "heartbeat"', 'prompt = "PRIVATE-PROMPT"', 'status = "' + status + '"',
+    'target_thread_id = "' + target + '" # bound'].join('\n'));
+  return file;
+}
+
+test('handoff distinguishes preparation, receipt, actual main-agent success and archive', t => {
+  const dir = fixture(t);
+  prepareTransfer(dir);
+  assert.equal(state(dir, 'old').handoff.phase, 'prepared');
+  assert.equal(receipt(dir).handoff.phase, 'recorded');
+  hook(dir, 'next', 'SessionStart', { source: 'startup' });
+  assert.equal(state(dir, 'old').handoff.phase, 'recorded');
+  hook(dir, 'next', 'PreModelRequest');
+  hook(dir, 'next', 'PostModelRequest', { status: 'failed' });
+  hook(dir, 'next', 'PostModelRequest', { agent_id: 'worker', status: 'completed' });
+  assert.equal(state(dir, 'old').handoff.phase, 'started');
+  hook(dir, 'next', 'PostModelRequest', { status: 'completed' });
+  const archive = path.join(dir, 'codex-home', 'archived_sessions');
+  fs.mkdirSync(archive);
+  fs.writeFileSync(path.join(archive, 'rollout-2026-12-01T00-00-00-next.jsonl'), 'PRIVATE-CHAT');
+  const old = state(dir, 'old');
+  assert.equal(old.handoff.phase, 'responded');
+  assert.equal(old.handoff.targetArchived, true);
+  const list = run(dir, 'status', null, ['--json']).sessions;
+  assert.deepEqual(list.find(s => s.sessionId === 'old').handoff, old.handoff);
+  assert.equal(list.find(s => s.sessionId === 'next').handoff.phase, 'none');
+});
+
+test('a resumed handoff warns once without creating a duplicate or blocking Stop', t => {
+  const dir = fixture(t);
+  prepareTransfer(dir);
+  const files = receipt(dir);
+  fs.writeFileSync(files.markdown, 'original progress');
+  assert.deepEqual(hook(dir, 'old', 'PreToolUse', { turn_id: 'original-turn' }), {});
+  assert.deepEqual(hook(dir, 'old', 'Stop'), {});
+  assert.deepEqual(hook(dir, 'old', 'PreToolUse', { agent_id: 'child', turn_id: 'new' }), {});
+  const alert = hook(dir, 'old', 'SessionStart', { source: 'resume' });
+  assert.match(alert.hookSpecificOutput.additionalContext, /next/);
+  assert.match(alert.systemMessage, /旧会话/);
+  assert.doesNotMatch(alert.hookSpecificOutput.additionalContext, /create_thread/);
+  assert.deepEqual(hook(dir, 'old', 'PreToolUse'), {});
+  assert.deepEqual(hook(dir, 'old', 'Stop'), {});
+  assert.equal(receipt(dir).completedAt, files.completedAt);
+  const s = state(dir, 'old');
+  assert.equal(s.handoff.sourceResumed, true);
+  assert.equal(s.handoffTargetSessionId, 'next');
+  assert.equal(fs.readFileSync(files.markdown, 'utf8'), 'original progress');
+  assert.doesNotMatch(JSON.stringify(s), /original-turn/);
+});
+
+test('a new tool turn or prompt after a receipt is detected without a SessionStart', t => {
+  const dir = fixture(t);
+  for (const event of ['UserPromptSubmit', 'PreToolUse']) {
+    prepareTransfer(dir, event);
+    receipt(dir, event);
+    hook(dir, event, 'PreModelRequest', { turn_id: 'different-turn' });
+    assert.match(hook(dir, event, event, { turn_id: 'different-turn' }).systemMessage, /旧会话/);
+    assert.deepEqual(hook(dir, event, 'PreToolUse', { turn_id: 'different-turn' }), {});
+  }
+});
+
+test('heartbeat checks follow the original schedule and never edit its file', t => {
+  const dir = fixture(t);
+  const file = heartbeat(dir, 'private-job', 'old');
+  heartbeat(dir, 'unrelated', 'next');
+  const original = fs.readFileSync(file, 'utf8');
+  prepareTransfer(dir);
+  assert.equal(receipt(dir).handoff.schedule, 'source');
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+  assert.match(hook(dir, 'old', 'PreToolUse').systemMessage, /定时任务/);
+  assert.deepEqual(hook(dir, 'old', 'PreToolUse'), {});
+  heartbeat(dir, 'private-job', 'next', 'PAUSED');
+  assert.equal(state(dir, 'old').handoff.schedule, 'unverified');
+  heartbeat(dir, 'private-job', 'next');
+  assert.equal(state(dir, 'old').handoff.schedule, 'target');
+  assert.doesNotMatch(JSON.stringify(state(dir, 'old')), /private-job|PRIVATE-PROMPT/);
+  const other = heartbeat(dir, 'not-a-job', 'old');
+  fs.writeFileSync(other, 'prompt = """\nkind="heartbeat"\nstatus="ACTIVE"\ntarget_thread_id="old"\n"""\n');
+  assert.equal(state(dir, 'old').handoff.schedule, 'target');
+});
+
+test('model-only retries after a receipt surface failures safely and reset on main success', t => {
+  const dir = fixture(t);
+  prepareTransfer(dir);
+  receipt(dir);
+  for (const code of [429, '413', 413]) {
+    hook(dir, 'old', 'PreModelRequest');
+    assert.deepEqual(hook(dir, 'old', 'PostModelRequest', { status: 'failed', http_status_code: code, error: 'PRIVATE-ERROR' }), {});
+  }
+  hook(dir, 'old', 'PostModelRequest', { agent_id: 'child', status: 'completed' });
+  const s = state(dir, 'old');
+  assert.equal(s.failureStreak, 3);
+  assert.equal(s.failureHttpStatus, 413);
+  assert.match(hook(dir, 'old', 'PreToolUse').systemMessage, /413/);
+  assert.deepEqual(hook(dir, 'old', 'PreToolUse'), {});
+  assert.deepEqual(hook(dir, 'old', 'Stop'), {});
+  hook(dir, 'old', 'PostModelRequest', { status: 'completed' });
+  assert.equal(state(dir, 'old').failureStreak, 0);
+  assert.equal(state(dir, 'old').failureHttpStatus, null);
+  assert.doesNotMatch(allText(dir), /PRIVATE-ERROR/);
+});
+
+test('failure hints do not infer status from untrusted text or steal a handoff', t => {
+  const dir = fixture(t);
+  for (let i = 0; i < 3; i++) hook(dir, 'source', 'PostModelRequest', { status: 'failed', error: '429 PRIVATE-RATE' });
+  assert.equal(state(dir, 'source').failureHttpStatus, null);
+  const hint = hook(dir, 'source', 'PreToolUse');
+  assert.match(hint.systemMessage, /连续失败/);
+  assert.doesNotMatch(hint.systemMessage, /429/);
+  hook(dir, 'source', 'PostModelRequest', { status: 'failed', error: { status_code: 429, message: 'PRIVATE-RATE' } });
+  assert.equal(state(dir, 'source').failureHttpStatus, 429);
+  run(dir, 'configure', null, ['--limit', '6', '--warn', '1', '--handoff', '2', '--json']);
+  attempt(dir, 'source', 2);
+  assert.match(hook(dir, 'source', 'PreToolUse').hookSpecificOutput.additionalContext, /create_thread/);
+  assert.doesNotMatch(allText(dir), /PRIVATE-RATE/);
+});
+
+test('older receipts survive a missing or unreadable target and a turn without ids', t => {
+  const dir = fixture(t);
+  prepareTransfer(dir);
+  receipt(dir);
+  const find = id => path.join(dir, 'sessions', fs.readdirSync(path.join(dir, 'sessions')).find(name => name.startsWith(id + '-')));
+  const file = find('old');
+  const legacy = JSON.parse(fs.readFileSync(file, 'utf8'));
+  for (const field of ['failureStreak', 'failureHttpStatus', 'sourceResumedAt', 'handoffTurnHash', 'mainTurnHash']) delete legacy[field];
+  fs.writeFileSync(file, JSON.stringify(legacy));
+  hook(dir, 'next', 'PreModelRequest');
+  fs.writeFileSync(find('next'), '{');
+  const s = state(dir, 'old');
+  assert.equal(s.handoff.phase, 'recorded');
+  assert.equal(s.handoff.sourceResumed, null);
+  assert.equal(fs.readFileSync(file, 'utf8'), JSON.stringify(legacy));
+  hook(dir, 'old', 'Stop');
+  hook(dir, 'old', 'PreModelRequest');
+  assert.match(hook(dir, 'old', 'PreToolUse').systemMessage, /旧会话/);
+  assert.equal(state(dir, 'old').handoff.sourceResumed, true);
+  assert.equal(state(dir, 'old').handoffTargetSessionId, 'next');
+  assert.equal(run(dir, 'status', null, ['--json']).unreadableSessionFiles, 1);
+});
+
+test('a delayed main success preserves one actionable hint after model-only failures', t => {
+  const dir = fixture(t);
+  for (let i = 0; i < 3; i++) hook(dir, 'delayed', 'PostModelRequest', { status: 'failed', http_status_code: 429 });
+  hook(dir, 'delayed', 'PostModelRequest', { status: 'completed' });
+  assert.equal(state(dir, 'delayed').failureStreak, 0);
+  assert.match(hook(dir, 'delayed', 'PreToolUse').systemMessage, /此前.*429/);
+  assert.deepEqual(hook(dir, 'delayed', 'PreToolUse'), {});
+  assert.deepEqual(hook(dir, 'delayed', 'Stop'), {});
+});
+
+test('schedule IDs must match across migration, including multiple original jobs', t => {
+  const dir = fixture(t);
+  heartbeat(dir, 'one', 'old');
+  heartbeat(dir, 'two', 'old');
+  prepareTransfer(dir);
+  heartbeat(dir, 'one', 'next');
+  heartbeat(dir, 'two', 'never');
+  assert.equal(receipt(dir).handoff.schedule, 'unverified');
+  const file = heartbeat(dir, 'two', 'next');
+  assert.equal(state(dir, 'old').handoff.schedule, 'target');
+  fs.appendFileSync(file, '\nstatus = "ACTIVE"\n');
+  assert.equal(state(dir, 'old').handoff.schedule, 'unverified');
+  fs.unlinkSync(file);
+  assert.equal(state(dir, 'old').handoff.schedule, 'unverified');
+  assert.equal(receipt(dir).handoff.schedule, 'unverified');
+});

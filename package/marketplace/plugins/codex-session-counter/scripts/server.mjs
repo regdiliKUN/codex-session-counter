@@ -34,6 +34,14 @@ function cleanSession(value, details = false) {
   if (!value || typeof value.sessionId !== 'string' || !SESSION_PATTERN.test(value.sessionId)) return null;
   const clean = { sessionId: value.sessionId, modelAttempts: count(value.modelAttempts), userPrompts: count(value.userPrompts), outcomes: outcomes(value.outcomes), updatedAt: timestamp(value.updatedAt) };
   if (details) {
+    const info = value.handoff;
+    clean.handoff = {
+      phase: ['prepared', 'recorded', 'started', 'responded'].includes(info?.phase) ? info.phase : 'none',
+      schedule: ['source', 'target', 'unverified'].includes(info?.schedule) ? info.schedule : 'none',
+      targetArchived: info?.targetArchived === true, sourceResumed: typeof info?.sourceResumed === 'boolean' ? info.sourceResumed : null,
+    };
+    clean.failureStreak = count(value.failureStreak);
+    clean.failureHttpStatus = [413, 429].includes(value.failureHttpStatus) ? value.failureHttpStatus : null;
     clean.agents = Object.values(value.agents || {}).filter(agent => agent && typeof agent === 'object').map(agent => ({
       agentId: typeof agent.agentId === 'string' && SESSION_PATTERN.test(agent.agentId) ? agent.agentId : null,
       modelAttempts: count(agent.modelAttempts), userPrompts: count(agent.userPrompts), outcomes: outcomes(agent.outcomes),

@@ -15,7 +15,7 @@ for (const rootVariable of ['CLAUDE_PLUGIN_ROOT', 'PLUGIN_ROOT']) {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const scripts = path.join(root, 'plugin', 'scripts');
     fs.mkdirSync(scripts, { recursive: true });
-    for (const name of ['counter.mjs', 'provider.mjs']) fs.copyFileSync(path.join(pluginRoot, 'scripts', name), path.join(scripts, name));
+    for (const name of ['counter.mjs', 'provider.mjs', 'handoff.mjs']) fs.copyFileSync(path.join(pluginRoot, 'scripts', name), path.join(scripts, name));
     fs.writeFileSync(path.join(root, 'config.toml'), 'model_provider="custom"\n[model_providers.custom]\nbase_url="https://api.xingchiapi.com"\n');
     const env = { ...process.env, CODEX_HOME: root, USERPROFILE: root, HOME: root, CODEX_THREAD_ID: '' };
     delete env.PLUGIN_ROOT;

@@ -2,7 +2,9 @@
 
 # Codex Session Counter and Overlay
 
-**v0.1.1 preview (`v0.1.1-preview.1`)**: uses local Codex hooks to record each chat's user-submitted turns and model request attempts, with a compact in-message counter bar and a separate overlay in the bottom-right corner of Windows. Supports early reminders, saving a task handoff, and — with the user's authorisation — continuing the same unfinished task. This version fixes hooks start-up after installing on another machine, MCP server exit under directory links, and overlay DPI/font crashes; see the [changelog](CHANGELOG.md).
+**v0.1.2 preview** tracks submitted turns and model request attempts through local Codex hooks. The inline panel shows progress from handoff preparation to the first successful main-agent request in the successor chat. The Windows overlay shows counts and alerts. See the [changelog](CHANGELOG.md).
+
+A receipt confirms that a successor ID was recorded. The panel separately reports a first request, a successful response, an archive record, or a resumed source chat. The plugin checks local heartbeat bindings without editing schedules or creating chats. A successful request alone cannot confirm task completion. After three consecutive main-agent failures, the panel and overlay show an alert. HTTP 413 and 429 are displayed only when supplied as structured status codes. If requests fail before the model runs, the next reminder may be delayed.
 
 > **Note:** the overlay and messages are currently in **Chinese**, and window detection depends on the Chinese Codex UI.
 

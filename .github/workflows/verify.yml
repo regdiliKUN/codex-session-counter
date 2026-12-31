@@ -31,7 +31,7 @@ jobs:
         run: |
           # Each WinForms fixture needs its own CLR and thread exception mode.
           # Never retain controls, static paths or test helper types across runs.
-          foreach ($script in @('watcher.test.ps1', 'watcher-provider.test.ps1', 'watcher-paths.test.ps1', 'overlay-dpi.test.ps1', 'overlay-lifecycle.test.ps1')) {
+          foreach ($script in @('watcher.test.ps1', 'watcher-provider.test.ps1', 'watcher-paths.test.ps1', 'overlay-launch.test.ps1', 'overlay-dpi.test.ps1', 'overlay-lifecycle.test.ps1')) {
             & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "./tests/$script"
             if ($LASTEXITCODE -ne 0) { throw "Regression failed: $script" }
           }

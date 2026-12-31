@@ -63,7 +63,8 @@ if (-not $NoShortcuts) {
     foreach ($shortcutFolder in @([Environment]::GetFolderPath('Startup'), [Environment]::GetFolderPath('DesktopDirectory'))) {
         $shortcutPath = Join-Path $shortcutFolder 'Codex 会话计数浮窗.lnk'
         $shortcut = $shell.CreateShortcut($shortcutPath)
-        $shortcut.TargetPath = Join-Path $resolvedRoot 'launch.vbs'
+        $shortcut.TargetPath = Join-Path $resolvedRoot 'CodexCounterOverlay.exe'
+        $shortcut.Arguments = '--with-watcher'
         $shortcut.WorkingDirectory = $resolvedRoot
         $shortcut.WindowStyle = 7
         $shortcut.Description = 'Codex local session counter overlay'
@@ -74,8 +75,7 @@ if (-not $NoShortcuts) {
 }
 
 if (-not $NoStart) {
-    $wscriptPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-    Start-Process -FilePath $wscriptPath -ArgumentList @('//B', '//Nologo', ('"' + (Join-Path $resolvedRoot 'launch.vbs') + '"')) -WindowStyle Hidden
+    Start-Process -FilePath (Join-Path $resolvedRoot 'CodexCounterOverlay.exe') -ArgumentList '--with-watcher' -WorkingDirectory $resolvedRoot -WindowStyle Hidden
 }
 if ($missingExecutables.Count -gt 0) {
     Write-Warning ('NoStart staging only; missing executable files: ' + ($missingExecutables -join ', '))

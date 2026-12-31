@@ -101,7 +101,7 @@ $taskPackage = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 if ($taskRoot -eq [IO.Path]::GetPathRoot($taskRoot).TrimEnd('\') -or $taskRoot -eq [IO.Path]::GetFullPath($env:USERPROFILE).TrimEnd('\') -or $taskRoot -eq $taskPackage) {
     throw 'InstallRoot 必须是独立安装文件夹，不能是磁盘根目录、用户目录或当前安装包目录。'
 }
-foreach ($requiredFile in @('overlay\install.ps1', 'overlay\CodexCounterOverlay.exe', 'overlay\CodexCounterWatcher.exe', 'marketplace\plugins\codex-session-counter\scripts\counter.mjs', 'marketplace\plugins\codex-session-counter\scripts\provider.mjs', 'marketplace\plugins\codex-session-counter\scripts\server.mjs')) {
+foreach ($requiredFile in @('overlay\install.ps1', 'overlay\CodexCounterOverlay.exe', 'overlay\CodexCounterWatcher.exe', 'marketplace\plugins\codex-session-counter\scripts\counter.mjs', 'marketplace\plugins\codex-session-counter\scripts\provider.mjs', 'marketplace\plugins\codex-session-counter\scripts\handoff.mjs', 'marketplace\plugins\codex-session-counter\scripts\server.mjs')) {
     if (-not (Test-Path -LiteralPath (Join-Path $taskPackage $requiredFile) -PathType Leaf)) { throw "安装包不完整：$requiredFile" }
 }
 

@@ -338,6 +338,25 @@ internal static class WatcherProgram
         snapshot["label"] = "对话 " + userPrompts.ToString(CultureInfo.InvariantCulture) + " 次";
         snapshot["detail"] = "模型 " + modelAttempts.ToString(CultureInfo.InvariantCulture) + " / " + ReadLimit().ToString(CultureInfo.InvariantCulture);
         snapshot["status"] = "bound";
+        // Show failures even when the next model turn cannot run any tools.
+        object value;
+        long streak, code;
+        if (state.TryGetValue("failureStreak", out value) && NonnegativeInteger(value, out streak) && streak >= 3)
+        {
+            string suffix = state.TryGetValue("failureHttpStatus", out value) && NonnegativeInteger(value, out code) &&
+                (code == 413 || code == 429) ? " · HTTP " + code.ToString(CultureInfo.InvariantCulture) : "";
+            snapshot["label"] = "连续失败 " + streak.ToString(CultureInfo.InvariantCulture) + suffix;
+            snapshot["status"] = "retrying";
+        }
+        else if (state.TryGetValue("sourceResumedAt", out value) && value is string)
+        {
+            snapshot["label"] = "旧会话已唤醒 · 请核对交接";
+            snapshot["status"] = "resumed";
+        }
+        else if (state.TryGetValue("handoffTargetSessionId", out value) && value is string)
+            snapshot["label"] = "已登记交接 · 查看面板核实";
+        else if (state.TryGetValue("handoffFiles", out value) && value != null)
+            snapshot["label"] = "已准备交接文件";
     }
 
     private static Dictionary<string, string> ReadLatestIndexedTitles(string index)

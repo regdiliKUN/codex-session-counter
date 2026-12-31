@@ -22,7 +22,7 @@ test('installer-bound hooks record real events through PowerShell', { skip: proc
   const powershell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   fs.mkdirSync(path.join(plugin, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(plugin, 'hooks'));
-  for (const name of ['counter.mjs', 'provider.mjs']) fs.copyFileSync(path.join(pluginRoot, 'scripts', name), path.join(plugin, 'scripts', name));
+  for (const name of ['counter.mjs', 'provider.mjs', 'handoff.mjs']) fs.copyFileSync(path.join(pluginRoot, 'scripts', name), path.join(plugin, 'scripts', name));
   fs.copyFileSync(path.join(pluginRoot, 'hooks', 'hooks.json'), path.join(plugin, 'hooks', 'hooks.json'));
   fs.writeFileSync(path.join(root, 'config.toml'), 'model_provider="custom"\n[model_providers.custom]\nbase_url="https://api.xingchiapi.com"\n');
   const binder = path.join(root, 'bind.ps1');

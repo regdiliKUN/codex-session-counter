@@ -70,6 +70,20 @@ try {
         $snapshot['label'] -notmatch '4' -or $snapshot['detail'] -notmatch '12 / 321') { throw 'Watcher did not read configured index, state and settings' }
     $results += 'configured-index-state-and-limit-are-read'
 
+    foreach ($case in @(
+        @{ Extra='"failureStreak":6,"failureHttpStatus":413'; Status='retrying'; Text='413' },
+        @{ Extra='"failureStreak":3,"failureHttpStatus":429'; Status='retrying'; Text='429' },
+        @{ Extra='"sourceResumedAt":"2026-01-01T12:00:00Z"'; Status='resumed'; Text='' }
+    )) {
+        [IO.File]::WriteAllText((Join-Path $data 'sessions\fixture-path-session-test.json'),
+            ('{"sessionId":"fixture-path-session","userPrompts":4,"modelAttempts":12,' + $case.Extra + '}'), $utf8)
+        Invoke-WatcherMethod 'Resolve' @($snapshot, $summary) | Out-Null
+        if ($snapshot['status'] -ne $case.Status -or $snapshot['label'] -notmatch $case.Text -or $snapshot['detail'] -notmatch '12 / 321') {
+            throw 'Missing overlay diagnostics'
+        }
+    }
+    $results += 'failure-and-resume-badges-preserve-counts'
+
     # Only synthetic routing metadata is read; no GUI or user transcript is used.
     [IO.File]::WriteAllText((Join-Path $codexFixtureHome 'config.toml'), "model_provider='custom'`n[model_providers.custom]`nbase_url='https://api.xingchiapi.com/v1'`n", $utf8)
     [IO.File]::WriteAllText((Join-Path $codexFixtureHome 'sessions\rollout-fixture-path-session.jsonl'), '{"type":"session_meta","payload":{"id":"fixture-path-session","model_provider":"custom"}}' + "`n", $utf8)

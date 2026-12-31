@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -16,9 +17,30 @@ internal static class OverlayProgram
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
 
+    // Launch directly from the installed shortcut, even on PCs without a
+    // VBScript host. The watcher's own mutex makes relaunch idempotent.
+    private static bool StartWatcher(string directory)
+    {
+        string file = Path.Combine(directory, "CodexCounterWatcher.exe");
+        if (!File.Exists(file)) return false;
+        try
+        {
+            using (Process watcher = Process.Start(new ProcessStartInfo(file) {
+                WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true
+            })) { return watcher != null; }
+        }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--with-watcher" && !StartWatcher(AppDomain.CurrentDomain.BaseDirectory))
+        {
+            MessageBox.Show("无法启动同目录的 CodexCounterWatcher.exe。请检查安装包是否完整。", "Codex 会话计数");
+            return;
+        }
         string identity = WindowsIdentity.GetCurrent().User.Value;
         bool created;
         using (Mutex singleton = new Mutex(true, "Local\\CodexSessionCounterOverlay_" + identity, out created))
@@ -251,6 +273,9 @@ internal sealed class CounterOverlay : Form
                 try { SetDpi((int)GetDpiForWindow(Handle)); }
                 catch (EntryPointNotFoundException) { }
             }
+            string status = TextValue(snapshot, "status", "unknown");
+            heading.ForeColor = !paused && (status == "retrying" || status == "resumed")
+                ? Color.FromArgb(255, 190, 122) : ForeColor;
             heading.Text = paused ? "计数显示已暂停" : TextValue(snapshot, "label", "聊天未确认");
             detail.Text = paused ? "右键可继续显示" : TextValue(snapshot, "detail", "等待本地计数");
             string tooltip = "聊天：" + TextValue(snapshot, "sessionId", "新聊天 / 身份未确认") + "\n状态：" + TextValue(snapshot, "status", "unknown");

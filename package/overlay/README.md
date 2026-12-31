@@ -1,6 +1,6 @@
 # Codex 会话计数浮窗
 
-这是 **v0.1.1 预览版**的独立本地浮窗，设计为跟随 Codex 窗口右下角、仅在 Codex 前台时显示。已有聊天显示与切换计数已实测；已有聊天只使用已确认的身份，无法确认时提示“未确认”。
+这是 **v0.1.2 预览版**的独立本地浮窗，设计为跟随 Codex 窗口右下角、仅在 Codex 前台时显示。已有聊天显示与切换计数已实测；已有聊天只使用已确认的身份，无法确认时提示“未确认”。
 
 仅在星池接口和已确认的星池聊天中显示；官方、其他供应商、同名或身份不明的聊天隐藏。检测器调用安装时绑定的 Node 和计数脚本，共用供应商过滤逻辑；`provider-runtime.json` 记录程序、Codex 配置和计数数据的本机路径。切换供应商时重新判断，无需重启浮窗，不发送模型请求。
 
@@ -25,7 +25,7 @@
 .\uninstall.ps1 -InstallRoot .\test-install -NoShortcuts
 ```
 
-以上隔离参数不会启动进程或创建正式快捷方式。若包中暂缺 `CodexCounterWatcher.exe`，`-NoStart` 只允许暂存并明确报告不完整；正常安装启动会拒绝不完整的安装包。完整包须同时包含 `CodexCounterWatcher.exe`、`CodexCounterOverlay.exe` 和 `launch.vbs`。
+以上隔离参数不会启动进程或创建正式快捷方式。若包中暂缺 `CodexCounterWatcher.exe`，`-NoStart` 只允许暂存并明确报告不完整；正常安装启动会拒绝不完整的安装包。新版快捷方式直接运行 `CodexCounterOverlay.exe --with-watcher`，同时启动同目录的 `CodexCounterWatcher.exe`。两者都需要安装，重复启动只保留一组进程。`launch.vbs` 作为旧版入口保留。
 
 需要单独重建浮窗时运行 `build.ps1`，检测器运行 `build-watcher.ps1`。从完整源码仓库根目录生成发布包：
 

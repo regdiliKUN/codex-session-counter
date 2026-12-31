@@ -26,8 +26,11 @@ if (-not $NoShortcuts) {
         $shortcutPath = Join-Path $shortcutFolder 'Codex 会话计数浮窗.lnk'
         if (-not (Test-Path -LiteralPath $shortcutPath)) { continue }
         $shortcut = $shell.CreateShortcut($shortcutPath)
-        $expectedTarget = Join-Path $resolvedRoot 'launch.vbs'
-        if ([string]::Equals([IO.Path]::GetFullPath($shortcut.TargetPath), $expectedTarget, [StringComparison]::OrdinalIgnoreCase)) {
+        if (-not $shortcut.TargetPath) { continue }
+        $actualTarget = [IO.Path]::GetFullPath($shortcut.TargetPath)
+        $legacy = Join-Path $resolvedRoot 'launch.vbs'
+        $native = Join-Path $resolvedRoot 'CodexCounterOverlay.exe'
+        if ($actualTarget -eq $legacy -or ($actualTarget -eq $native -and $shortcut.Arguments -eq '--with-watcher')) {
             Remove-Item -LiteralPath $shortcutPath
             $removedShortcuts += $shortcutPath
         }

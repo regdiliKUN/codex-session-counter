@@ -12,12 +12,14 @@ $stagingRoot = Join-Path $repoRoot ('.build\release-' + [Guid]::NewGuid().ToStri
 $bundleRoot = Join-Path $stagingRoot 'codex-session-counter'
 New-Item -ItemType Directory -Path $bundleRoot -Force | Out-Null
 Get-ChildItem -LiteralPath $packageRoot -Force | Copy-Item -Destination $bundleRoot -Recurse -Force
-foreach ($name in @('LICENSE', 'README.md', 'CHANGELOG.md')) {
+foreach ($name in @('LICENSE', 'README.md', 'README.en.md', 'README.ja.md', 'CHANGELOG.md')) {
     Copy-Item -LiteralPath (Join-Path $repoRoot $name) -Destination $bundleRoot
 }
-$bundleReadmePath = Join-Path $bundleRoot 'README.md'
-$bundleReadme = [IO.File]::ReadAllText($bundleReadmePath).Replace('(package/', '(')
-[IO.File]::WriteAllText($bundleReadmePath, $bundleReadme, (New-Object Text.UTF8Encoding($false)))
+foreach ($readme in @('README.md', 'README.en.md', 'README.ja.md')) {
+    $bundleReadmePath = Join-Path $bundleRoot $readme
+    $bundleReadme = [IO.File]::ReadAllText($bundleReadmePath).Replace('(package/', '(')
+    [IO.File]::WriteAllText($bundleReadmePath, $bundleReadme, (New-Object Text.UTF8Encoding($false)))
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs') -Destination (Join-Path $bundleRoot 'docs') -Recurse
 $distRoot = Join-Path $repoRoot 'dist'
 New-Item -ItemType Directory -Path $distRoot -Force | Out-Null

@@ -68,6 +68,7 @@ const providerRuntimeBound = providerRuntime.nodePath === firstReceipt.runtimeNo
   providerRuntime.counterDataDir === counterDataDir && providerRuntime.codexHome === codexHome && fs.existsSync(path.join(firstReceipt.pluginInstalledPath, 'scripts', 'provider.mjs'));
 run('install-second', installer, installArgs);
 const secondReceipt = readJson(path.join(programRoot, 'install-receipt.json'));
+const installedDiagnostics = fs.existsSync(path.join(firstReceipt.pluginInstalledPath, 'scripts', 'handoff.mjs'));
 const installedExe = ['CodexCounterOverlay.exe', 'CodexCounterWatcher.exe'].every(x => fs.existsSync(path.join(overlayRoot, x)));
 const runtimePathBound = path.isAbsolute(boundMcp.mcpServers.session_counter.command) && path.isAbsolute(boundMcp.mcpServers.session_counter.args[0]);
 const dataPathBound = boundMcp.mcpServers.session_counter.env.SESSION_COUNTER_DATA_DIR === counterDataDir && boundMcp.mcpServers.session_counter.env.CODEX_HOME === codexHome;
@@ -88,6 +89,7 @@ const legacyVersion = readJson(legacyVersionPath);
 legacyVersion.version = '0.1.0';
 fs.writeFileSync(legacyVersionPath, JSON.stringify(legacyVersion));
 fs.rmSync(path.join(legacyPlugin, 'scripts', 'provider.mjs'));
+fs.rmSync(path.join(legacyPlugin, 'scripts', 'handoff.mjs'));
 const legacySourceBefore = treeDigest(legacyMarket);
 const legacySelector = 'codex-session-counter@counter-upgrade-fixture';
 const dedicatedSelector = 'codex-session-counter@codex-session-counter-local';
@@ -134,7 +136,7 @@ const customDataHookRecorded = states.length === 1 && states[0].modelAttempts ==
 const existingSettingsPreserved = fs.readFileSync(path.join(counterDataDir, 'settings.json'), 'utf8') === preservedSettingsText;
 run('uninstall-final', path.join(programRoot, '卸载.ps1'));
 const evidence = { testRoot, codexHome, counterDataDir, extractedRoot, installedFromActualZip: true, unicodeAndSpacePath: true, processEnvironmentScoped: true,
-  noStart: true, noShortcuts: true, untouchedByCheck, installedExe, runtimePathBound, dataPathBound, hookNodeBound, providerRuntimeBound, ownershipPreserved,
+  noStart: true, noShortcuts: true, untouchedByCheck, installedExe, installedDiagnostics, runtimePathBound, dataPathBound, hookNodeBound, providerRuntimeBound, ownershipPreserved,
   initialSettingsCorrect, existingSettingsPreserved, checkOnlyMigrationCorrect, migrationRollbackCorrect, legacyMigrationCorrect, legacySourceUnchanged,
   repeatAddBindingsPreserved, customDataHookRecorded, uninstallCompleted: true };
 fs.writeFileSync(path.join(repoRoot, 'dist', 'installer-validation.json'), JSON.stringify(evidence, null, 2));

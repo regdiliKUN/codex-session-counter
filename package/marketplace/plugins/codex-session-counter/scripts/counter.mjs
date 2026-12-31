@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { diagnostics, schedules, rememberSchedules, recordHealth, failureHint, handoffHint, validId } from './handoff.mjs';
 import { scopeActive } from './provider.mjs';
 
 const DEFAULTS = Object.freeze({ limit: 100, warn: 70, handoff: 80, autoContinue: false });
@@ -14,7 +15,6 @@ const waitBuffer = new Int32Array(new SharedArrayBuffer(4));
 
 function now() { return new Date().toISOString(); }
 function digest(value) { return crypto.createHash('sha256').update(value).digest('hex'); }
-function validId(value) { return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(value); }
 function sessionKey(id) { return `${id.slice(0, 72).replaceAll(':', '_')}-${digest(id).slice(0, 16)}`; }
 function dataRoot(options) {
   return path.resolve(options['data-dir'] || process.env.PLUGIN_DATA || path.join(os.homedir(), '.codex', 'session-counter-data'));
@@ -96,6 +96,7 @@ function newState(sessionId, event) {
     ...emptyCounters(), agents: {}, promptTurnHashes: [],
     warnNotifiedAt: null, handoffNotifiedAt: null, stopContinuationSentAt: null, handoffFiles: null,
     handoffCompletedAt: null, handoffTargetSessionId: null,
+    failureStreak: 0, failureHttpStatus: null, sourceResumedAt: null,
     panelPromptedAt: null,
   };
 }
@@ -125,6 +126,7 @@ function recordEvent(state, input) {
   bumpEvents(state, event);
   bumpEvents(counter, event);
   state.lastEvent = event;
+  recordHealth(state, input);
   if (event === 'SessionStart' && state.initialSource === null && SOURCES.has(input.source)) state.initialSource = input.source;
   if (event === 'PreModelRequest') { state.modelAttempts += 1; counter.modelAttempts += 1; }
   if (event === 'PostModelRequest') {
@@ -154,15 +156,16 @@ function ensureHandoff(root, state, config) {
   const markdown = path.join(dir, 'handoff.md');
   const continuePrompt = path.join(dir, 'continue-prompt.txt');
   const continuationPolicy = config.autoContinue ? '本地已启用同任务自动接续：只把当前用户已授权且尚未完成的工作转交新聊天，不扩大任务或权限，不因此向其他聊天或第三方发送消息；任务完成即停止，不创建空聊天。' : '本地未启用自动接续偏好。仅在当前用户另有明确的新聊天/自动接续授权时创建接续聊天，已有授权继续有效；不能仅凭计数提醒推定授权。';
-  writeIfMissing(markdown, `# 会话交接\n\n状态：待代理补全\n\n原聊天：${state.sessionId}\n生成时间：${now()}\n\n${summary(state, config)}\n\n## 自动接续范围\n\n${continuationPolicy}\n\n## 用户目标\n\n<!-- 请填写用户当前任务的具体目标。 -->\n\n## 约束与已有授权\n\n<!-- 请记录相关约束；不复制 API 密钥、认证头、账号令牌或其他秘密。 -->\n\n## 已完成事项与关键结论\n\n<!-- 请列出实际完成事项，区分验证结果与假设。 -->\n\n## 文件位置\n\n<!-- 请记录实际成果和必要源文件的绝对路径。 -->\n\n## 验证结果\n\n<!-- 请记录已运行的检查、结果和未覆盖部分。 -->\n\n## 剩余工作与下一步\n\n<!-- 请写明下一步可以直接执行的工作；如已完成，明确写“无剩余工作”。 -->\n\n## 运行中任务\n\n<!-- 请记录仍在运行的任务及其状态；新聊天不能假定可恢复旧子智能体。 -->\n`);
+  writeIfMissing(markdown, `# 会话交接\n\n状态：待代理补全\n\n原聊天：${state.sessionId}\n生成时间：${now()}\n\n${summary(state, config)}\n\n## 自动接续范围\n\n${continuationPolicy}\n\n## 用户目标\n\n<!-- 请填写用户当前任务的具体目标。 -->\n\n## 约束与已有授权\n\n<!-- 请记录相关约束；不复制 API 密钥、认证头、账号令牌或其他秘密。 -->\n\n## 已完成事项与关键结论\n\n<!-- 请列出实际完成事项，区分验证结果与假设。 -->\n\n## 文件位置\n\n<!-- 请记录实际成果和必要源文件的绝对路径。 -->\n\n## 验证结果\n\n<!-- 请记录已运行的检查、结果和未覆盖部分。 -->\n\n## 剩余工作与下一步\n\n<!-- 请写明下一步可以直接执行的工作；如已完成，明确写“无剩余工作”。 -->\n\n## 运行中任务与定时任务\n\n<!-- 记录仍在运行的任务、原定时任务是否已迁移和下次触发验证结果。尚未核实请写明。新聊天不能假定可恢复旧子智能体。 -->\n`);
   writeIfMissing(continuePrompt, `请先读取 ${markdown}，接续其中记录的当前未完成任务。先核对目标、已有成果和相关文件，再执行下一步；不要重复已完成的验证。若交接仍是占位模板，请说明缺口，不要臆造进度。不读取或输出 API 密钥、认证头等秘密。${continuationPolicy} 此处记录的是本地模型请求次数，并非供应商后台余额。\n`);
   state.handoffFiles = { directory: dir, markdown, continuePrompt };
+  rememberSchedules(state, schedules());
   return state.handoffFiles;
 }
 function handoffInstruction(root, state, config) {
   const files = ensureHandoff(root, state, config);
   const authorization = `执行交接前先运行本脚本 scope --session "${state.sessionId}"；仅 active:true 时继续，切回官方后忽略旧计数提醒并继续原任务。` + (config.autoContinue ? '已启用同任务自动接续：仅续做当前已授权未完工作，不扩大任务/权限，不因此向其他聊天或第三方发送消息，完成即停。' : '新建聊天须有用户授权；沿用已有授权，不要重复确认。没有授权先保存状态并说明下一步。');
-  return `${summary(state, config)}\n已到提前交接阈值，请立即保存进度并转交，预留请求余量。${authorization} 交接文件：${files.markdown}。先检查 handoffTargetSessionId 及文件，已有接续聊天不要重复创建；替换全部占位内容，写清目标/授权/成果路径/验证/剩余任务。未完工作用 create_thread 创建接续聊天，传此文件和继续指令；任务已经完成则记录完成，不开空聊天。创建成功后把真实新聊天ID写回文件，并运行本脚本 record-handoff --data-dir "${root}" --session "${state.sessionId}" --target-session <真实新聊天ID> --json。queued的clientThreadId 不能当作真实新聊天 ID，等待创建成功再记录回执。回执后结束旧聊天的已转交工作，避免重复推进。脚本本身未创建聊天。`;
+  return `${summary(state, config)}\n已到提前交接阈值，请立即保存进度并转交，预留请求余量。${authorization} 交接文件：${files.markdown}。核对 handoffTargetSessionId，勿重复建聊。补全进度与待办。未完工作用 create_thread 创建接续聊天，传此文件和继续指令；任务已经完成则记录完成，不开空聊天。创建成功后把真实新聊天ID写回文件，并运行本脚本 record-handoff --data-dir "${root}" --session "${state.sessionId}" --target-session <真实新聊天ID> --json。queued的clientThreadId 不能当作真实新聊天 ID，等待创建成功再记录回执。回执后核对接续回复和原定时任务指向，未确认则告知用户。勿重复执行。脚本不建聊或改计划。`;
 }
 function subagentContext(root, state, config, input) {
   const { counter } = agentCounter(state, input);
@@ -182,6 +185,38 @@ function contextOutput(event, context, warning) {
   if (warning) output.systemMessage = warning;
   return output;
 }
+function inspect(root) {
+  return diagnostics(id => {
+    try { return readJson(stateFile(root, id), null); }
+    catch { return null; } // Incomplete target data cannot invalidate the source receipt.
+  });
+}
+function recoveryNotice(root, state, event, config) {
+  const pending = state.pendingFailure;
+  const failure = pending && failureHint(pending.count, pending.code);
+  let transfer = '';
+  // Do not wake another agent or overwrite an earlier receipt. A new turn
+  // and a stale schedule are separate signals, each delivered at most once.
+  if (validId(state.handoffTargetSessionId)) {
+    const info = inspect(root)(state);
+    const schedule = ['source', 'unverified'].includes(info.schedule);
+    if ((info.sourceResumed && !state.resumeNotifiedAt) || (schedule && !state.scheduleNotifiedAt)) {
+      if (info.sourceResumed) state.resumeNotifiedAt = now();
+      if (schedule) state.scheduleNotifiedAt = now();
+      transfer = '旧会话已登记交接。' + handoffHint(info);
+    }
+  }
+  if (!transfer && !failure) return null;
+  if (failure) {
+    state.pendingFailure = null;
+    state.failureNotified = state.failureStreak >= 3;
+  }
+  const warning = transfer + (failure ? (state.failureStreak >= 3 ? '' : '此前') + failure : '');
+  const action = transfer ? '接续 ID ' + state.handoffTargetSessionId +
+    '。核对该会话、后续回执和原定时任务指向。请勿重复建聊、重复执行或自行改动计划。若已归档、未接手或仍唤醒旧会话，明确告知用户并保存未完进度。' :
+    '请核实请求是否恢复，避免重复重试。';
+  return contextOutput(event, summary(state, config) + '\n' + warning + action, '会话计数提醒。' + warning);
+}
 function handleHook(root, input) {
   const event = input.hook_event_name;
   if (!EVENTS.has(event)) return {};
@@ -193,15 +228,17 @@ function handleHook(root, input) {
     if (CONTEXT_EVENTS.has(event)) {
       // Codex supplies agent_id for subagent hooks while session_id remains the
       // parent's. A child must not consume the parent's one-time handoff signal.
-      if (validId(input.agent_id)) return subagentContext(root, state, config, input);
+      if (validId(input.agent_id)) return state.handoffCompletedAt ? {} : subagentContext(root, state, config, input);
       if (state.modelAttempts >= config.handoff && !state.handoffNotifiedAt && !state.handoffCompletedAt) {
         state.handoffNotifiedAt = now();
         return contextOutput(event, handoffInstruction(root, state, config), '会话计数：已到提前交接阈值，请保存进度并接续剩余任务。');
       }
-      if (state.modelAttempts >= config.warn && state.modelAttempts < config.handoff && !state.warnNotifiedAt) {
+      if (!state.handoffCompletedAt && state.modelAttempts >= config.warn && state.modelAttempts < config.handoff && !state.warnNotifiedAt) {
         state.warnNotifiedAt = now();
         return contextOutput(event, `${summary(state, config)}\n已进入提醒区间，请在本阶段整理成果；达到交接阈值时优先保存与接续未完成任务。`, '会话计数：接近参考上限，已预留交接余量。');
       }
+      const recovery = recoveryNotice(root, state, event, config);
+      if (recovery) return recovery;
       if (event === 'SessionStart' || event === 'UserPromptSubmit') return contextOutput(event, summary(state, config));
       return {};
     }
@@ -217,7 +254,9 @@ function status(root, sessionId) {
   const config = settings(root);
   if (sessionId) {
     if (!validId(sessionId)) throw new Error('InvalidSessionId');
-    return { settings: config, coverageNote: COVERAGE, state: readJson(stateFile(root, sessionId), null) };
+    const state = readJson(stateFile(root, sessionId), null);
+    if (state) state.handoff = inspect(root)(state);
+    return { settings: config, coverageNote: COVERAGE, state };
   }
   let files;
   try { files = fs.readdirSync(path.join(root, 'sessions')).filter(file => file.endsWith('.json')); }
@@ -238,6 +277,9 @@ function status(root, sessionId) {
       return [];
     }
   }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const index = new Map(sessions.map(s => [s.sessionId, s]));
+  const describe = diagnostics(id => index.get(id));
+  for (const state of sessions) state.handoff = describe(state);
   return { settings: config, coverageNote: COVERAGE, sessions, unreadableSessionFiles };
 }
 function parseArgs(argv) {
@@ -300,12 +342,16 @@ function main() {
       const result = changeState(root, sessionId, 'manual', state => {
         if (!state.handoffFiles) throw new Error('HandoffNotPrepared');
         if (state.handoffTargetSessionId && state.handoffTargetSessionId !== targetSessionId) throw new Error('HandoffAlreadyRecorded');
-        if (!state.handoffCompletedAt) state.handoffCompletedAt = now();
+        if (!state.handoffCompletedAt) {
+          state.handoffCompletedAt = now();
+          state.handoffTurnHash = state.mainTurnHash || null;
+          rememberSchedules(state, schedules());
+        }
         state.handoffTargetSessionId = targetSessionId;
-        return { sessionId, targetSessionId, completedAt: state.handoffCompletedAt, ...state.handoffFiles };
+        return { sessionId, targetSessionId, completedAt: state.handoffCompletedAt, ...state.handoffFiles, handoff: inspect(root)(state) };
       });
       if (options.json) printJson(result);
-      else process.stdout.write(`已记录交接：${sessionId} → ${targetSessionId}。请结束旧聊天中的已转交工作。\n`);
+      else process.stdout.write(`已记录交接：${sessionId} → ${targetSessionId}。${handoffHint(result.handoff)}请结束旧聊天中的已转交工作。\n`);
       return;
     }
     if (command === 'prepare-handoff') {
@@ -318,7 +364,7 @@ function main() {
     }
     const result = status(root, sessionId);
     if (options.json) printJson(result);
-    else if (Object.hasOwn(result, 'state')) process.stdout.write(result.state ? `${summary(result.state, result.settings)}\n聊天：${result.state.sessionId}\n` : `尚无此聊天的本地计数。${COVERAGE}\n`);
+    else if (Object.hasOwn(result, 'state')) process.stdout.write(result.state ? `${summary(result.state, result.settings)}\n聊天：${result.state.sessionId}\n${handoffHint(result.state.handoff)}${failureHint(result.state.failureStreak, result.state.failureHttpStatus)}\n` : `尚无此聊天的本地计数。${COVERAGE}\n`);
     else {
       process.stdout.write(`${COVERAGE}\n`);
       for (const state of result.sessions) process.stdout.write(`${state.sessionId}：模型请求 ${state.modelAttempts}，用户发言 ${state.userPrompts}\n`);
